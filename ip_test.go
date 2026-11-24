@@ -266,6 +266,39 @@ func TestRemoveCIDRsReservedIPv4(t *testing.T) {
 	require.NotEmpty(t, newAllows)
 }
 
+func TestRemoveCIDRsLargerThanAllowed(t *testing.T) {
+	cases := []struct {
+		name          string
+		allow, remove []string
+		want          []string
+	}{
+		{"same first address", []string{"10.0.0.0/25"}, []string{"10.0.0.0/24"}, nil},
+		{"single IP", []string{"10.0.0.0/32"}, []string{"10.0.0.0/24"}, nil},
+		{"IPv6", []string{"2001:db8::/64"}, []string{"2001:db8::/32"}, nil},
+		{"other networks are kept", []string{"10.0.0.0/25", "10.0.1.0/24"}, []string{"10.0.0.0/24"}, []string{"10.0.1.0/24"}},
+	}
+	parse := func(t *testing.T, cidrs []string) (networks []*net.IPNet) {
+		t.Helper()
+		for _, cidr := range cidrs {
+			_, network, err := net.ParseCIDR(cidr)
+			require.NoError(t, err)
+			networks = append(networks, network)
+		}
+		return networks
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			left, err := RemoveCIDRs(parse(t, tc.allow), parse(t, tc.remove))
+			require.NoError(t, err)
+			var got []string
+			for _, network := range left {
+				got = append(got, network.String())
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestFindMinCIDRIPv4(t *testing.T) {
 	rng := rand.New(rand.NewSource(42))
 	for _, n := range []int{1, 2, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 4096} {
