@@ -939,19 +939,19 @@ func ToIP6(host string) (string, error) {
 	}
 }
 
-// ToIP6 converts an IP to IP4
+// ToIP4 converts an IP to IP4. It returns ParseIPError if the host is not an
+// IP address or is an IPv6 address that has no IPv4 form.
 func ToIP4(host string) (string, error) {
 	ip := net.ParseIP(host)
-	switch {
-	default:
+	if ip == nil {
 		return "", ParseIPError
-	case ip == nil:
-		return "", ParseIPError
-	case ip.To4() != nil:
-		return host, nil
-	case ip.To16() != nil:
-		return ip.To4().String(), nil
 	}
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return "", ParseIPError
+	}
+	// an IPv4-mapped IPv6 address (::ffff:10.0.0.1) is returned as plain IPv4
+	return ip4.String(), nil
 }
 
 // FmtIP4MappedIP6 prints an ip4-mapped as ip6 with ip6 format
