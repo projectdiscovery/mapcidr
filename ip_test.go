@@ -415,3 +415,27 @@ func TestCoalesceCIDRsLeadingZeroIPv6(t *testing.T) {
 	require.Len(t, v6, 1)
 	require.Equal(t, "64:ff9b::/96", v6[0].String())
 }
+
+func TestToIP4(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{in: "10.0.0.1", want: "10.0.0.1"},
+		{in: "::ffff:10.0.0.1", want: "10.0.0.1"},
+		{in: "2001:db8::1", wantErr: true},
+		{in: "not-an-ip", wantErr: true},
+		{in: "", wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := ToIP4(tt.in)
+		if tt.wantErr {
+			require.Error(t, err, tt.in)
+			require.Empty(t, got, tt.in)
+			continue
+		}
+		require.NoError(t, err, tt.in)
+		require.Equal(t, tt.want, got, tt.in)
+	}
+}
