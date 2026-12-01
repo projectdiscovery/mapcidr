@@ -1212,21 +1212,25 @@ func IpRangeToCIDR(start, end string) ([]string, error) {
 	}
 
 	for {
+		// Grow the block one host bit at a time while it stays aligned on the
+		// start address and ends inside the range. The block with every host
+		// bit set (/0) has to pass the same check, so the loop runs up to
+		// maxBit inclusive and the last block that fitted is used.
 		bits.SetUint64(1)
 		mask.SetUint64(1)
-		for bits.Cmp(maxBit) < 0 {
+		for bits.Cmp(maxBit) <= 0 {
 			nextIp.Or(ipsInt, mask)
 
 			bitSh = uint(bits.Uint64())
 			cmpSh.Lsh(cmpSh.Rsh(ipsInt, bitSh), bitSh)
 			if (nextIp.Cmp(ipeInt) > 0) || (cmpSh.Cmp(ipsInt) != 0) {
-				bits.Sub(bits, one)
-				mask.Rsh(mask, 1)
 				break
 			}
 			bits.Add(bits, one)
 			mask.Add(mask.Lsh(mask, 1), one)
 		}
+		bits.Sub(bits, one)
+		mask.Rsh(mask, 1)
 
 		addr, _ := netip.AddrFromSlice(ipsInt.FillBytes(buf))
 		cidr = append(cidr, addr.String()+"/"+bits.Sub(maxBit, bits).String())

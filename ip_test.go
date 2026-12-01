@@ -415,3 +415,55 @@ func TestCoalesceCIDRsLeadingZeroIPv6(t *testing.T) {
 	require.Len(t, v6, 1)
 	require.Equal(t, "64:ff9b::/96", v6[0].String())
 }
+
+func TestIpRangeToCIDR(t *testing.T) {
+	tests := []struct {
+		name       string
+		start, end string
+		want       []string
+	}{
+		{"single address", "10.0.0.7", "10.0.0.7", []string{"10.0.0.7/32"}},
+		{"aligned /24", "10.0.0.0", "10.0.0.255", []string{"10.0.0.0/24"}},
+		{"unaligned start", "192.168.0.1", "192.168.0.255", []string{"192.168.0.1/32", "192.168.0.2/31",
+			"192.168.0.4/30", "192.168.0.8/29", "192.168.0.16/28", "192.168.0.32/27",
+			"192.168.0.64/26", "192.168.0.128/25"}},
+		{"whole IPv4 space", "0.0.0.0", "255.255.255.255", []string{"0.0.0.0/0"}},
+		{"upper half of IPv4", "128.0.0.0", "255.255.255.255", []string{"128.0.0.0/1"}},
+		{"IPv4 space minus the last address", "0.0.0.0", "255.255.255.254", []string{"0.0.0.0/1",
+			"128.0.0.0/2", "192.0.0.0/3", "224.0.0.0/4", "240.0.0.0/5", "248.0.0.0/6",
+			"252.0.0.0/7", "254.0.0.0/8", "255.0.0.0/9", "255.128.0.0/10", "255.192.0.0/11",
+			"255.224.0.0/12", "255.240.0.0/13", "255.248.0.0/14", "255.252.0.0/15",
+			"255.254.0.0/16", "255.255.0.0/17", "255.255.128.0/18", "255.255.192.0/19",
+			"255.255.224.0/20", "255.255.240.0/21", "255.255.248.0/22", "255.255.252.0/23",
+			"255.255.254.0/24", "255.255.255.0/25", "255.255.255.128/26", "255.255.255.192/27",
+			"255.255.255.224/28", "255.255.255.240/29", "255.255.255.248/30",
+			"255.255.255.252/31", "255.255.255.254/32"}},
+		{"whole IPv6 space", "::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", []string{"::/0"}},
+		{"upper half of IPv6", "8000::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", []string{"8000::/1"}},
+		{"IPv6 /32 blocks", "2c0f:fec9::", "2c0f:fed7:ffff:ffff:ffff:ffff:ffff:ffff",
+			[]string{"2c0f:fec9::/32", "2c0f:feca::/31", "2c0f:fecc::/30", "2c0f:fed0::/29"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := IpRangeToCIDR(tt.start, tt.end)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// IpRangeToCIDR and GetCIDRFromIPRange must agree, including for ranges whose
+// first block is half of the IPv4 space or more.
+func TestIpRangeToCIDRMatchesGetCIDRFromIPRange(t *testing.T) {
+	top := new(big.Int).SetUint64(1<<32 - 1)
+	for _, first := range []uint64{0, 1 << 31, 3 << 30} {
+		for k := int64(0); k < 1000; k++ {
+			start := new(big.Int).SetUint64(first)
+			end := new(big.Int).Sub(top, big.NewInt((k*2654435761)%(1<<29)))
+			s, e := IntegerToIP(start, 32), IntegerToIP(end, 32)
+			got, err := IpRangeToCIDR(s.String(), e.String())
+			require.NoError(t, err)
+			require.Equal(t, cidrStrings(t, s, e), got, "range %s-%s", s, e)
+		}
+	}
+}
