@@ -495,3 +495,37 @@ func globTempDirs(t *testing.T) map[string]struct{} {
 	}
 	return out
 }
+
+func TestValidateOptionsRejectsBadSliceAndFormatValues(t *testing.T) {
+	stdinOptions := func(mutate func(*Options)) *Options {
+		o := &Options{FileCidr: []string{"10.0.0.0/30"}}
+		mutate(o)
+		return o
+	}
+
+	tests := []struct {
+		name    string
+		options *Options
+		wantErr string
+	}{
+		{"negative sbc", stdinOptions(func(o *Options) { o.Slices = -2 }), "sbc must not be negative"},
+		{"negative sbh", stdinOptions(func(o *Options) { o.HostCount = -5 }), "sbh must not be negative"},
+		{"unknown format", stdinOptions(func(o *Options) { o.IPFormats = []string{"99"} }), "unknown ip format"},
+		{"non numeric format", stdinOptions(func(o *Options) { o.IPFormats = []string{"abc"} }), "unknown ip format"},
+		{"valid values", stdinOptions(func(o *Options) {
+			o.Slices = 2
+			o.IPFormats = []string{"1", "11"}
+		}), ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.options.validateOptions()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}

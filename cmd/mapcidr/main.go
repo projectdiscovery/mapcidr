@@ -218,6 +218,20 @@ func (options *Options) validateOptions() error {
 		return errors.New("no input provided")
 	}
 
+	if options.Slices < 0 {
+		return errors.New("sbc must not be negative")
+	}
+
+	if options.HostCount < 0 {
+		return errors.New("sbh must not be negative")
+	}
+
+	for _, format := range options.IPFormats {
+		if !isValidIPFormat(format) {
+			return fmt.Errorf("unknown ip format %q, use a number from 0 to 11", format)
+		}
+	}
+
 	if options.Slices > 0 && options.HostCount > 0 {
 		return errors.New("sbc and sbh can't be used together")
 	}
@@ -241,6 +255,11 @@ func (options *Options) validateOptions() error {
 		return errors.New("can sort only IPs. sorting can't be used with aggregate")
 	}
 	return nil
+}
+
+func isValidIPFormat(format string) bool {
+	n, err := strconv.Atoi(format)
+	return err == nil && n >= 0 && n <= 11
 }
 
 // configureOutput configures the output on the screen
