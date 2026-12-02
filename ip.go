@@ -157,8 +157,14 @@ PreLoop:
 				return nil, fmt.Errorf("cannot mix IP addresses of different IP protocol versions")
 			}
 
-			// Only remove CIDR if it is contained in the subnet we are allowing.
-			if allowCIDR.Contains(remove.IP.Mask(remove.Mask)) {
+			allowRange := ipNetToRange(*allowCIDR)
+			if remove.Contains(*allowRange.First) && remove.Contains(*allowRange.Last) {
+				// If a CIDR that we want to remove contains a CIDR in the list
+				// that is allowed, then we can just remove the CIDR to allow.
+				allowCIDRs = append(allowCIDRs[:i], allowCIDRs[i+1:]...)
+				goto Loop
+			} else if allowCIDR.Contains(remove.IP.Mask(remove.Mask)) {
+				// Only remove CIDR if it is contained in the subnet we are allowing.
 				nets, err := removeCIDR(allowCIDR, remove)
 				if err != nil {
 					return nil, err
@@ -168,11 +174,6 @@ PreLoop:
 				// that we computed from removing the CIDR to remove.
 				allowCIDRs = append(allowCIDRs[:i], allowCIDRs[i+1:]...)
 				allowCIDRs = append(allowCIDRs, nets...)
-				goto Loop
-			} else if remove.Contains(allowCIDR.IP.Mask(allowCIDR.Mask)) {
-				// If a CIDR that we want to remove contains a CIDR in the list
-				// that is allowed, then we can just remove the CIDR to allow.
-				allowCIDRs = append(allowCIDRs[:i], allowCIDRs[i+1:]...)
 				goto Loop
 			}
 		}
