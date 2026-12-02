@@ -1,6 +1,9 @@
 package mapcidr
 
 import (
+	"fmt"
+	"math"
+	"math/big"
 	"net"
 
 	"github.com/projectdiscovery/blackrock"
@@ -9,11 +12,11 @@ import (
 // ShuffleCidrsWithSeed uses blackrock to visit all ips in random order
 func ShuffleCidrsWithSeed(cidrs []*net.IPNet, seed int64) chan Item {
 	// Shrink and compact
-	cidrs, _ = CoalesceCIDRs(cidrs)
+	cidrs = coalesceAllCIDRs(cidrs)
 	out := make(chan Item)
 	go func(out chan Item, cidrs []*net.IPNet) {
 		defer close(out)
-		targetsCount := int64(TotalIPSInCidrs(cidrs))
+		targetsCount := totalShuffleIPs(cidrs)
 		Range := targetsCount
 		br := blackrock.New(Range, seed)
 		for index := int64(0); index < Range; index++ {
@@ -31,11 +34,11 @@ func ShuffleCidrsWithSeed(cidrs []*net.IPNet, seed int64) chan Item {
 // ShuffleCidrsWithPortsAndSeed uses blackrock to visit all ips and ports combinations in random order
 func ShuffleCidrsWithPortsAndSeed(cidrs []*net.IPNet, ports []int, seed int64) chan Item {
 	// Shrink and compact
-	cidrs, _ = CoalesceCIDRs(cidrs)
+	cidrs = coalesceAllCIDRs(cidrs)
 	out := make(chan Item)
 	go func(out chan Item, cidrs []*net.IPNet) {
 		defer close(out)
-		targetsCount := int64(TotalIPSInCidrs(cidrs))
+		targetsCount := totalShuffleIPs(cidrs)
 		portsCount := int64(len(ports))
 		Range := targetsCount * portsCount
 		br := blackrock.New(Range, seed)
@@ -58,7 +61,7 @@ func ShuffleCidrsWithPortsAndSeed(cidrs []*net.IPNet, ports []int, seed int64) c
 // PickIP takes an ip from a list of subnets
 func PickIP(cidrs []*net.IPNet, index int64) string {
 	for _, target := range cidrs {
-		subnetIpsCount := int64(AddressCountIpnet(target))
+		subnetIpsCount := shuffleCount(target)
 		if index < subnetIpsCount {
 			return PickSubnetIP(target, index)
 		}
@@ -70,7 +73,61 @@ func PickIP(cidrs []*net.IPNet, index int64) string {
 
 // PickSubnetIP takes an ip from a subnet
 func PickSubnetIP(network *net.IPNet, index int64) string {
+	if network.IP.To4() == nil {
+		ip := new(big.Int).SetBytes(network.IP.To16())
+		ip.Add(ip, big.NewInt(index))
+		return net.IP(ip.FillBytes(make([]byte, net.IPv6len))).String()
+	}
 	return Inet_ntoa(Inet_aton(network.IP) + index).String()
+}
+
+// coalesceAllCIDRs merges the cidrs of both IP families into one list.
+func coalesceAllCIDRs(cidrs []*net.IPNet) []*net.IPNet {
+	v4, v6 := CoalesceCIDRs(cidrs)
+	return append(v4, v6...)
+}
+
+// shuffleBigCount returns the number of addresses in a subnet.
+func shuffleBigCount(network *net.IPNet) *big.Int {
+	prefixLen, bits := network.Mask.Size()
+	return new(big.Int).Lsh(big.NewInt(1), uint(bits-prefixLen))
+}
+
+// shuffleCount returns the number of addresses in a subnet, capped at math.MaxInt64.
+func shuffleCount(network *net.IPNet) int64 {
+	count := shuffleBigCount(network)
+	if !count.IsInt64() {
+		return math.MaxInt64
+	}
+	return count.Int64()
+}
+
+// totalShuffleIPs returns the number of addresses in the subnets, capped at math.MaxInt64.
+func totalShuffleIPs(cidrs []*net.IPNet) int64 {
+	total := new(big.Int)
+	for _, cidr := range cidrs {
+		total.Add(total, shuffleBigCount(cidr))
+	}
+	if !total.IsInt64() {
+		return math.MaxInt64
+	}
+	return total.Int64()
+}
+
+// ValidateShuffleSize returns an error when the cidrs, combined with the given
+// number of ports, hold more combinations than the shuffler can index.
+func ValidateShuffleSize(cidrs []*net.IPNet, portsCount int) error {
+	total := new(big.Int)
+	for _, cidr := range coalesceAllCIDRs(cidrs) {
+		total.Add(total, shuffleBigCount(cidr))
+	}
+	if portsCount > 1 {
+		total.Mul(total, big.NewInt(int64(portsCount)))
+	}
+	if !total.IsInt64() {
+		return fmt.Errorf("too many addresses to shuffle (%s), use a smaller range", total.String())
+	}
+	return nil
 }
 
 // PickPort takes a port from a list
