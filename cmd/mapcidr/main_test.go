@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -494,4 +495,28 @@ func globTempDirs(t *testing.T) map[string]struct{} {
 		out[m] = struct{}{}
 	}
 	return out
+}
+
+func TestReadInputLinesReportsOverlongLine(t *testing.T) {
+	input := "10.0.0.1\n" + strings.Repeat("1", maxInputLineSize+1) + "\n10.0.0.2\n"
+
+	var lines []string
+	err := readInputLines(strings.NewReader(input), func(line string) {
+		lines = append(lines, line)
+	})
+
+	require.Error(t, err)
+	require.Equal(t, []string{"10.0.0.1"}, lines)
+}
+
+func TestReadInputLinesAcceptsLinesPast64KB(t *testing.T) {
+	long := strings.Repeat("a", 100*1024)
+
+	var lines []string
+	err := readInputLines(strings.NewReader("10.0.0.1\n"+long+"\n10.0.0.2\n"), func(line string) {
+		lines = append(lines, line)
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"10.0.0.1", long, "10.0.0.2"}, lines)
 }
