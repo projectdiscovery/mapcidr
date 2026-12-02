@@ -292,6 +292,16 @@ func main() {
 	outputErr := make(chan error, 1)
 	var wg sync.WaitGroup
 
+	// read stdin before starting the workers: the error path calls
+	// closeAndFatal, which reads rangerCloser while process assigns it
+	if fileutil.HasStdin() {
+		if err := readInputLines(os.Stdin, func(line string) {
+			_ = options.FileCidr.Set(line)
+		}); err != nil {
+			closeAndFatal("could not read input: %s", err)
+		}
+	}
+
 	wg.Add(1)
 	go process(&wg, chancidr, outputchan)
 	wg.Add(1)
@@ -300,13 +310,6 @@ func main() {
 		outputErr <- output(outputchan)
 	}()
 
-	if fileutil.HasStdin() {
-		if err := readInputLines(os.Stdin, func(line string) {
-			_ = options.FileCidr.Set(line)
-		}); err != nil {
-			closeAndFatal("could not read input: %s", err)
-		}
-	}
 	if options.FileCidr != nil {
 		normalizeOptions := stringsutil.NormalizeOptions{
 			TrimSpaces:    true,
