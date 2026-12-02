@@ -1264,6 +1264,10 @@ func ExpandIPPattern(pattern string) ([]net.IP, error) {
 			if err1 != nil || err2 != nil || start > end {
 				return nil, fmt.Errorf("invalid range: %s", part)
 			}
+			// check the bounds before expanding so a huge range cannot exhaust memory
+			if start < 0 || end > 255 {
+				return nil, fmt.Errorf("invalid octet range: %s", part)
+			}
 
 			var nums []int
 			for i := start; i <= end; i++ {
