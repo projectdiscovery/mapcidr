@@ -9,11 +9,22 @@ import (
 	"github.com/projectdiscovery/blackrock"
 )
 
-// ShuffleCidrsWithSeed uses blackrock to visit all ips in random order
+// maxShuffleSize is the largest number of combinations the shuffler accepts.
+// It keeps the blackrock constructor away from int64 overflow, where it never
+// finishes.
+const maxShuffleSize = int64(1) << 62
+
+// ShuffleCidrsWithSeed uses blackrock to visit all ips in random order.
+// It returns a closed channel when the cidrs hold more addresses than
+// ValidateShuffleSize allows, so check the size first to report the error.
 func ShuffleCidrsWithSeed(cidrs []*net.IPNet, seed int64) chan Item {
 	// Shrink and compact
 	cidrs = coalesceAllCIDRs(cidrs)
 	out := make(chan Item)
+	if ValidateShuffleSize(cidrs, 0) != nil {
+		close(out)
+		return out
+	}
 	go func(out chan Item, cidrs []*net.IPNet) {
 		defer close(out)
 		targetsCount := totalShuffleIPs(cidrs)
@@ -31,11 +42,17 @@ func ShuffleCidrsWithSeed(cidrs []*net.IPNet, seed int64) chan Item {
 	return out
 }
 
-// ShuffleCidrsWithPortsAndSeed uses blackrock to visit all ips and ports combinations in random order
+// ShuffleCidrsWithPortsAndSeed uses blackrock to visit all ips and ports combinations in random order.
+// It returns a closed channel when the ip and port combinations exceed what
+// ValidateShuffleSize allows, so check the size first to report the error.
 func ShuffleCidrsWithPortsAndSeed(cidrs []*net.IPNet, ports []int, seed int64) chan Item {
 	// Shrink and compact
 	cidrs = coalesceAllCIDRs(cidrs)
 	out := make(chan Item)
+	if ValidateShuffleSize(cidrs, len(ports)) != nil {
+		close(out)
+		return out
+	}
 	go func(out chan Item, cidrs []*net.IPNet) {
 		defer close(out)
 		targetsCount := totalShuffleIPs(cidrs)
@@ -115,7 +132,7 @@ func totalShuffleIPs(cidrs []*net.IPNet) int64 {
 }
 
 // ValidateShuffleSize returns an error when the cidrs, combined with the given
-// number of ports, hold more combinations than the shuffler can index.
+// number of ports, hold more combinations than the shuffler supports (2^62).
 func ValidateShuffleSize(cidrs []*net.IPNet, portsCount int) error {
 	total := new(big.Int)
 	for _, cidr := range coalesceAllCIDRs(cidrs) {
@@ -124,7 +141,7 @@ func ValidateShuffleSize(cidrs []*net.IPNet, portsCount int) error {
 	if portsCount > 1 {
 		total.Mul(total, big.NewInt(int64(portsCount)))
 	}
-	if !total.IsInt64() {
+	if total.Cmp(big.NewInt(maxShuffleSize)) > 0 {
 		return fmt.Errorf("too many addresses to shuffle (%s), use a smaller range", total.String())
 	}
 	return nil
