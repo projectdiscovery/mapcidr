@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"sort"
@@ -609,10 +610,70 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	if options.Count {
 		includeBase := !options.SkipBaseIP
 		includeBroadcast := !options.SkipBroadcastIP
-		ipSum := mapcidr.CountIPsInCIDRs(includeBase, includeBroadcast, allCidrs...)
-		outputchan <- ipSum.String()
+		outputchan <- countUniqueIPs(includeBase, includeBroadcast, allCidrs).String()
 	}
 	close(outputchan)
+}
+
+// countUniqueIPs counts the IPs in the given networks once each, so duplicate
+// or overlapping inputs are not counted twice. Base and broadcast addresses
+// are dropped from each input before the survivors are merged, so the skip
+// flags keep their per-network meaning instead of removing only the endpoints
+// of the merged block.
+func countUniqueIPs(includeBase, includeBroadcast bool, cidrs []*net.IPNet) *big.Int {
+	var ranges4, ranges6 [][2]*big.Int
+	for _, cidr := range cidrs {
+		ones, bits := cidr.Mask.Size()
+		size := new(big.Int).Lsh(big.NewInt(1), uint(bits-ones))
+		first := new(big.Int)
+		if ip4 := cidr.IP.To4(); ip4 != nil {
+			first.SetBytes(ip4)
+		} else {
+			first.SetBytes(cidr.IP.To16())
+		}
+		last := new(big.Int).Add(first, size)
+		last.Sub(last, big.NewInt(1))
+		if size.Cmp(big.NewInt(1)) > 0 {
+			if !includeBase {
+				first.Add(first, big.NewInt(1))
+			}
+			if !includeBroadcast {
+				last.Sub(last, big.NewInt(1))
+			}
+		}
+		if first.Cmp(last) > 0 {
+			continue
+		}
+		if cidr.IP.To4() != nil {
+			ranges4 = append(ranges4, [2]*big.Int{first, last})
+		} else {
+			ranges6 = append(ranges6, [2]*big.Int{first, last})
+		}
+	}
+	total := big.NewInt(0)
+	for _, ranges := range [][][2]*big.Int{ranges4, ranges6} {
+		sort.Slice(ranges, func(i, j int) bool { return ranges[i][0].Cmp(ranges[j][0]) < 0 })
+		var cur [2]*big.Int
+		for _, r := range ranges {
+			switch {
+			case cur[0] == nil:
+				cur = r
+			case r[0].Cmp(new(big.Int).Add(cur[1], big.NewInt(1))) <= 0:
+				if r[1].Cmp(cur[1]) > 0 {
+					cur[1] = r[1]
+				}
+			default:
+				total.Add(total, new(big.Int).Sub(cur[1], cur[0]))
+				total.Add(total, big.NewInt(1))
+				cur = r
+			}
+		}
+		if cur[0] != nil {
+			total.Add(total, new(big.Int).Sub(cur[1], cur[0]))
+			total.Add(total, big.NewInt(1))
+		}
+	}
+	return total
 }
 
 /*
