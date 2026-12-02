@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"sort"
@@ -255,6 +256,21 @@ func (options *Options) configureOutput() {
 var options *Options
 var rangerCloser func()
 
+// maxInputLineSize is the longest input line accepted, in bytes. bufio's
+// default is 64KB, past which the scan stops and the rest of the input is lost.
+const maxInputLineSize = 1024 * 1024
+
+// readInputLines passes every line of r to add and reports a read failure,
+// such as a line longer than maxInputLineSize, instead of dropping the rest.
+func readInputLines(r io.Reader, add func(line string)) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxInputLineSize)
+	for scanner.Scan() {
+		add(scanner.Text())
+	}
+	return scanner.Err()
+}
+
 func closeAndFatal(format string, args ...interface{}) {
 	if rangerCloser != nil {
 		rangerCloser()
@@ -278,9 +294,10 @@ func main() {
 	}()
 
 	if fileutil.HasStdin() {
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			_ = options.FileCidr.Set(scanner.Text())
+		if err := readInputLines(os.Stdin, func(line string) {
+			_ = options.FileCidr.Set(line)
+		}); err != nil {
+			closeAndFatal("could not read input: %s", err)
 		}
 	}
 	if options.FileCidr != nil {
