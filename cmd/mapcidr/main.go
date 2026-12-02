@@ -557,13 +557,15 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				ports = append(ports, port)
 			}
 		}
-		cCidrsIPV4, _ := mapcidr.CoalesceCIDRs(allCidrs)
+		if err := mapcidr.ValidateShuffleSize(allCidrs, len(ports)); err != nil {
+			fatalf("%s\n", err)
+		}
 		if len(ports) > 0 {
-			for ip := range mapcidr.ShuffleCidrsWithPortsAndSeed(cCidrsIPV4, ports, time.Now().Unix()) {
+			for ip := range mapcidr.ShuffleCidrsWithPortsAndSeed(allCidrs, ports, time.Now().Unix()) {
 				outputchan <- ip.String()
 			}
 		} else {
-			for ip := range mapcidr.ShuffleCidrsWithSeed(cCidrsIPV4, time.Now().Unix()) {
+			for ip := range mapcidr.ShuffleCidrsWithSeed(allCidrs, time.Now().Unix()) {
 				outputchan <- ip.IP
 			}
 		}
