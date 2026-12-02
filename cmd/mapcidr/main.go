@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"sort"
@@ -609,10 +610,17 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	if options.Count {
 		includeBase := !options.SkipBaseIP
 		includeBroadcast := !options.SkipBroadcastIP
-		ipSum := mapcidr.CountIPsInCIDRs(includeBase, includeBroadcast, allCidrs...)
-		outputchan <- ipSum.String()
+		outputchan <- countUniqueIPs(includeBase, includeBroadcast, allCidrs).String()
 	}
 	close(outputchan)
+}
+
+// countUniqueIPs counts the IPs in the given networks once each, so duplicate
+// or overlapping inputs are not counted twice.
+func countUniqueIPs(includeBase, includeBroadcast bool, cidrs []*net.IPNet) *big.Int {
+	cidrsIPv4, cidrsIPv6 := mapcidr.CoalesceCIDRs(cidrs)
+	merged := append(cidrsIPv4, cidrsIPv6...)
+	return mapcidr.CountIPsInCIDRs(includeBase, includeBroadcast, merged...)
 }
 
 /*
