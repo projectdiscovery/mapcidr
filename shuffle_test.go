@@ -63,4 +63,25 @@ func TestValidateShuffleSize(t *testing.T) {
 	if err := ValidateShuffleSize(parseNets(t, "10.0.0.0/8"), 1<<30); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	// 2^63-1 is representable but hangs the blackrock constructor
+	if err := ValidateShuffleSize(parseNets(t, "2001:db8::/65"), 0); err == nil {
+		t.Fatal("expected an error for a /65")
+	}
+	if err := ValidateShuffleSize(parseNets(t, "2001:db8::/66"), 4); err == nil {
+		t.Fatal("expected an error when ports push the total past the limit")
+	}
+	if err := ValidateShuffleSize(parseNets(t, "2001:db8::/66"), 0); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestShuffleRejectsOversizedInputWithoutHanging(t *testing.T) {
+	huge := parseNets(t, "2001:db8::/64")
+	for range ShuffleCidrsWithSeed(huge, 1) {
+		t.Fatal("expected no items for an oversized range")
+	}
+	big := parseNets(t, "2001:db8::/66")
+	for range ShuffleCidrsWithPortsAndSeed(big, []int{1, 2, 3, 4}, 1) {
+		t.Fatal("expected no items for an oversized range")
+	}
 }
