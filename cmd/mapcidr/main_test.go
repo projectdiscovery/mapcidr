@@ -520,3 +520,17 @@ func TestReadInputLinesAcceptsLinesPast64KB(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"10.0.0.1", long, "10.0.0.2"}, lines)
 }
+
+func TestReadInputLinesAcceptsLineAtLimit(t *testing.T) {
+	for _, ending := range []string{"\n", "\r\n", ""} {
+		line := strings.Repeat("a", maxInputLineSize)
+
+		var lines []string
+		err := readInputLines(strings.NewReader(line+ending), func(l string) {
+			lines = append(lines, l)
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{line}, lines)
+	}
+}
