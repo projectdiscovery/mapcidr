@@ -201,13 +201,13 @@ func ParseOptions() *Options {
 		options.Shuffle = true
 	}
 
+	if err := options.validateOptions(); err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
+
 	// enable all ip encodings if "0" is specified
 	if sliceutil.Contains(options.IPFormats, "0") {
 		options.IPFormats = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
-	}
-
-	if err := options.validateOptions(); err != nil {
-		gologger.Fatal().Msgf("%s\n", err)
 	}
 
 	return options
@@ -259,7 +259,8 @@ func (options *Options) validateOptions() error {
 
 func isValidIPFormat(format string) bool {
 	n, err := strconv.Atoi(format)
-	return err == nil && n >= 0 && n <= 11
+	// AlterIP matches the literal format strings, so reject forms like "01" or "+1"
+	return err == nil && n >= 0 && n <= 11 && strconv.Itoa(n) == format
 }
 
 // configureOutput configures the output on the screen

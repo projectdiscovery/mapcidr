@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -512,9 +514,10 @@ func TestValidateOptionsRejectsBadSliceAndFormatValues(t *testing.T) {
 		{"negative sbh", stdinOptions(func(o *Options) { o.HostCount = -5 }), "sbh must not be negative"},
 		{"unknown format", stdinOptions(func(o *Options) { o.IPFormats = []string{"99"} }), "unknown ip format"},
 		{"non numeric format", stdinOptions(func(o *Options) { o.IPFormats = []string{"abc"} }), "unknown ip format"},
+		{"zero padded format", stdinOptions(func(o *Options) { o.IPFormats = []string{"01"} }), "unknown ip format"},
 		{"valid values", stdinOptions(func(o *Options) {
 			o.Slices = 2
-			o.IPFormats = []string{"1", "11"}
+			o.IPFormats = []string{"0", "1", "11"}
 		}), ""},
 	}
 
@@ -528,4 +531,21 @@ func TestValidateOptionsRejectsBadSliceAndFormatValues(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestParseOptionsValidatesIPFormatsBeforeExpansion(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+		main()
+		return
+	}
+
+	run := func(ipFormats string) error {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestParseOptionsValidatesIPFormatsBeforeExpansion$")
+		cmd.Env = append(os.Environ(), "MAPCIDR_TEST_MAIN_ARGS=-cl 10.0.0.1 -if "+ipFormats+" -duc -silent")
+		return cmd.Run()
+	}
+
+	require.NoError(t, run("0"))
+	require.Error(t, run("0,99"))
 }
