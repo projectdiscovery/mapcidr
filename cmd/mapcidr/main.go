@@ -202,13 +202,13 @@ func ParseOptions() *Options {
 		options.Shuffle = true
 	}
 
+	if err := options.validateOptions(); err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
+
 	// enable all ip encodings if "0" is specified
 	if sliceutil.Contains(options.IPFormats, "0") {
 		options.IPFormats = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
-	}
-
-	if err := options.validateOptions(); err != nil {
-		gologger.Fatal().Msgf("%s\n", err)
 	}
 
 	return options
@@ -217,6 +217,20 @@ func ParseOptions() *Options {
 func (options *Options) validateOptions() error {
 	if options.FileCidr == nil && !fileutil.HasStdin() {
 		return errors.New("no input provided")
+	}
+
+	if options.Slices < 0 {
+		return errors.New("sbc must not be negative")
+	}
+
+	if options.HostCount < 0 {
+		return errors.New("sbh must not be negative")
+	}
+
+	for _, format := range options.IPFormats {
+		if !isValidIPFormat(format) {
+			return fmt.Errorf("unknown ip format %q, use a number from 0 to 11", format)
+		}
 	}
 
 	if options.Slices > 0 && options.HostCount > 0 {
@@ -242,6 +256,12 @@ func (options *Options) validateOptions() error {
 		return errors.New("can sort only IPs. sorting can't be used with aggregate")
 	}
 	return nil
+}
+
+func isValidIPFormat(format string) bool {
+	n, err := strconv.Atoi(format)
+	// AlterIP matches the literal format strings, so reject forms like "01" or "+1"
+	return err == nil && n >= 0 && n <= 11 && strconv.Itoa(n) == format
 }
 
 // configureOutput configures the output on the screen
