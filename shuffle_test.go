@@ -3,6 +3,7 @@ package mapcidr
 import (
 	"net"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -83,5 +84,18 @@ func TestShuffleRejectsOversizedInputWithoutHanging(t *testing.T) {
 	big := parseNets(t, "2001:db8::/66")
 	for range ShuffleCidrsWithPortsAndSeed(big, []int{1, 2, 3, 4}, 1) {
 		t.Fatal("expected no items for an oversized range")
+	}
+}
+
+func TestShuffleSizeErrorNamesTheLimit(t *testing.T) {
+	err := ValidateShuffleSize(parseNets(t, "2001:db8::/66"), 4)
+	if err == nil || !strings.Contains(err.Error(), "the limit is 4611686018427387904") {
+		t.Fatalf("expected the error to state the limit, got %v", err)
+	}
+}
+
+func TestShuffleWithoutPortsEndsCleanly(t *testing.T) {
+	for range ShuffleCidrsWithPortsAndSeed(parseNets(t, "10.0.0.0/30"), nil, 1) {
+		t.Fatal("expected no items without ports")
 	}
 }

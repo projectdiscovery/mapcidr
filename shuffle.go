@@ -21,14 +21,14 @@ func ShuffleCidrsWithSeed(cidrs []*net.IPNet, seed int64) chan Item {
 	// Shrink and compact
 	cidrs = coalesceAllCIDRs(cidrs)
 	out := make(chan Item)
-	if ValidateShuffleSize(cidrs, 0) != nil {
+	size, err := shuffleSize(cidrs, 0)
+	if err != nil {
 		close(out)
 		return out
 	}
 	go func(out chan Item, cidrs []*net.IPNet) {
 		defer close(out)
-		targetsCount := totalShuffleIPs(cidrs)
-		Range := targetsCount
+		Range := size
 		br := blackrock.New(Range, seed)
 		for index := int64(0); index < Range; index++ {
 			ipIndex := br.Shuffle(index)
@@ -49,15 +49,15 @@ func ShuffleCidrsWithPortsAndSeed(cidrs []*net.IPNet, ports []int, seed int64) c
 	// Shrink and compact
 	cidrs = coalesceAllCIDRs(cidrs)
 	out := make(chan Item)
-	if ValidateShuffleSize(cidrs, len(ports)) != nil {
+	size, err := shuffleSize(cidrs, len(ports))
+	if err != nil || len(ports) == 0 {
 		close(out)
 		return out
 	}
 	go func(out chan Item, cidrs []*net.IPNet) {
 		defer close(out)
-		targetsCount := totalShuffleIPs(cidrs)
 		portsCount := int64(len(ports))
-		Range := targetsCount * portsCount
+		Range := size
 		br := blackrock.New(Range, seed)
 		for index := int64(0); index < Range; index++ {
 			xxx := br.Shuffle(index)
@@ -119,32 +119,28 @@ func shuffleCount(network *net.IPNet) int64 {
 	return count.Int64()
 }
 
-// totalShuffleIPs returns the number of addresses in the subnets, capped at math.MaxInt64.
-func totalShuffleIPs(cidrs []*net.IPNet) int64 {
+// shuffleSize counts the addresses of the coalesced cidrs, times portsCount
+// when it is above 1, and returns it as the int64 blackrock.New takes. It fails
+// when the count is above maxShuffleSize.
+func shuffleSize(coalesced []*net.IPNet, portsCount int) (int64, error) {
 	total := new(big.Int)
-	for _, cidr := range cidrs {
-		total.Add(total, shuffleBigCount(cidr))
-	}
-	if !total.IsInt64() {
-		return math.MaxInt64
-	}
-	return total.Int64()
-}
-
-// ValidateShuffleSize returns an error when the cidrs, combined with the given
-// number of ports, hold more combinations than the shuffler supports (2^62).
-func ValidateShuffleSize(cidrs []*net.IPNet, portsCount int) error {
-	total := new(big.Int)
-	for _, cidr := range coalesceAllCIDRs(cidrs) {
+	for _, cidr := range coalesced {
 		total.Add(total, shuffleBigCount(cidr))
 	}
 	if portsCount > 1 {
 		total.Mul(total, big.NewInt(int64(portsCount)))
 	}
 	if total.Cmp(big.NewInt(maxShuffleSize)) > 0 {
-		return fmt.Errorf("too many addresses to shuffle (%s), use a smaller range", total.String())
+		return 0, fmt.Errorf("cannot shuffle %s targets (addresses x ports), the limit is %d; use a smaller range or fewer ports", total.String(), maxShuffleSize)
 	}
-	return nil
+	return total.Int64(), nil
+}
+
+// ValidateShuffleSize returns an error when the cidrs, combined with the given
+// number of ports, hold more combinations than the shuffler supports (2^62).
+func ValidateShuffleSize(cidrs []*net.IPNet, portsCount int) error {
+	_, err := shuffleSize(coalesceAllCIDRs(cidrs), portsCount)
+	return err
 }
 
 // PickPort takes a port from a list
