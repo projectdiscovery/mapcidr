@@ -31,7 +31,7 @@ func ShuffleCidrsWithSeed(cidrs []*net.IPNet, seed int64) chan Item {
 		Range := size
 		br := blackrock.New(Range, seed)
 		for index := int64(0); index < Range; index++ {
-			ipIndex := br.Shuffle(index)
+			ipIndex := shuffleIndex(br, index)
 			ip := PickIP(cidrs, ipIndex)
 			if ip == "" {
 				continue
@@ -60,7 +60,7 @@ func ShuffleCidrsWithPortsAndSeed(cidrs []*net.IPNet, ports []int, seed int64) c
 		Range := size
 		br := blackrock.New(Range, seed)
 		for index := int64(0); index < Range; index++ {
-			xxx := br.Shuffle(index)
+			xxx := shuffleIndex(br, index)
 			ipIndex := xxx / portsCount
 			portIndex := int(xxx % portsCount)
 			ip := PickIP(cidrs, ipIndex)
@@ -154,4 +154,39 @@ func CIDRsAsIPNET(cidrs []string) (ipnets []*net.IPNet) {
 		ipnets = append(ipnets, AsIPV4CIDR(cidr))
 	}
 	return
+}
+
+// shuffleIndex returns the blackrock permutation of m, always in [0, br.Range).
+// blackrock.Shuffle adds the round function (up to 2^63-1) to an int64, which
+// overflows for large ranges and can return a negative index. The same Feistel
+// rounds are done here with unsigned sums, which cannot overflow, and the walk
+// repeats until the value is in range. Where the library did not overflow, the
+// result is identical.
+func shuffleIndex(br *blackrock.BlackRock, m int64) int64 {
+	c := feistel(br, m)
+	for c >= br.Range {
+		c = feistel(br, c)
+	}
+	return c
+}
+
+func feistel(br *blackrock.BlackRock, m int64) int64 {
+	a, b := uint64(br.A), uint64(br.B)
+	l := uint64(m) % a
+	r := uint64(m) / a
+	for j := int64(1); j <= br.Rounds; j++ {
+		f := uint64(br.F(j, int64(r), br.Seed))
+		var tmp uint64
+		if j&1 == 1 {
+			tmp = (l + f) % a
+		} else {
+			tmp = (l + f) % b
+		}
+		l = r
+		r = tmp
+	}
+	if br.Rounds&1 == 1 {
+		return int64(a*l + r)
+	}
+	return int64(a*r + l)
 }
