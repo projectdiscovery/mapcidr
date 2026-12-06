@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"os"
 	"sort"
@@ -80,7 +81,7 @@ const banner = `
 `
 
 // Version is the current version of mapcidr
-var version = `v1.1.151`
+var version = `v1.1.152`
 
 // showBanner is used to show the banner to the user
 func showBanner() {
@@ -202,13 +203,13 @@ func ParseOptions() *Options {
 		options.Shuffle = true
 	}
 
+	if err := options.validateOptions(); err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
+
 	// enable all ip encodings if "0" is specified
 	if sliceutil.Contains(options.IPFormats, "0") {
 		options.IPFormats = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
-	}
-
-	if err := options.validateOptions(); err != nil {
-		gologger.Fatal().Msgf("%s\n", err)
 	}
 
 	return options
@@ -217,6 +218,20 @@ func ParseOptions() *Options {
 func (options *Options) validateOptions() error {
 	if options.FileCidr == nil && !fileutil.HasStdin() {
 		return errors.New("no input provided")
+	}
+
+	if options.Slices < 0 {
+		return errors.New("sbc must not be negative")
+	}
+
+	if options.HostCount < 0 {
+		return errors.New("sbh must not be negative")
+	}
+
+	for _, format := range options.IPFormats {
+		if !isValidIPFormat(format) {
+			return fmt.Errorf("unknown ip format %q, use a number from 0 to 11", format)
+		}
 	}
 
 	if options.Slices > 0 && options.HostCount > 0 {
@@ -242,6 +257,12 @@ func (options *Options) validateOptions() error {
 		return errors.New("can sort only IPs. sorting can't be used with aggregate")
 	}
 	return nil
+}
+
+func isValidIPFormat(format string) bool {
+	n, err := strconv.Atoi(format)
+	// AlterIP matches the literal format strings, so reject forms like "01" or "+1"
+	return err == nil && n >= 0 && n <= 11 && strconv.Itoa(n) == format
 }
 
 // configureOutput configures the output on the screen
@@ -584,13 +605,15 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				ports = append(ports, port)
 			}
 		}
-		cCidrsIPV4, _ := mapcidr.CoalesceCIDRs(allCidrs)
+		if err := mapcidr.ValidateShuffleSize(allCidrs, len(ports)); err != nil {
+			fatalf("%s\n", err)
+		}
 		if len(ports) > 0 {
-			for ip := range mapcidr.ShuffleCidrsWithPortsAndSeed(cCidrsIPV4, ports, time.Now().Unix()) {
+			for ip := range mapcidr.ShuffleCidrsWithPortsAndSeed(allCidrs, ports, time.Now().Unix()) {
 				outputchan <- ip.String()
 			}
 		} else {
-			for ip := range mapcidr.ShuffleCidrsWithSeed(cCidrsIPV4, time.Now().Unix()) {
+			for ip := range mapcidr.ShuffleCidrsWithSeed(allCidrs, time.Now().Unix()) {
 				outputchan <- ip.IP
 			}
 		}
@@ -636,10 +659,70 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	if options.Count {
 		includeBase := !options.SkipBaseIP
 		includeBroadcast := !options.SkipBroadcastIP
-		ipSum := mapcidr.CountIPsInCIDRs(includeBase, includeBroadcast, allCidrs...)
-		outputchan <- ipSum.String()
+		outputchan <- countUniqueIPs(includeBase, includeBroadcast, allCidrs).String()
 	}
 	close(outputchan)
+}
+
+// countUniqueIPs counts the IPs in the given networks once each, so duplicate
+// or overlapping inputs are not counted twice. Base and broadcast addresses
+// are dropped from each input before the survivors are merged, so the skip
+// flags keep their per-network meaning instead of removing only the endpoints
+// of the merged block.
+func countUniqueIPs(includeBase, includeBroadcast bool, cidrs []*net.IPNet) *big.Int {
+	var ranges4, ranges6 [][2]*big.Int
+	for _, cidr := range cidrs {
+		ones, bits := cidr.Mask.Size()
+		size := new(big.Int).Lsh(big.NewInt(1), uint(bits-ones))
+		first := new(big.Int)
+		if ip4 := cidr.IP.To4(); ip4 != nil {
+			first.SetBytes(ip4)
+		} else {
+			first.SetBytes(cidr.IP.To16())
+		}
+		last := new(big.Int).Add(first, size)
+		last.Sub(last, big.NewInt(1))
+		if size.Cmp(big.NewInt(1)) > 0 {
+			if !includeBase {
+				first.Add(first, big.NewInt(1))
+			}
+			if !includeBroadcast {
+				last.Sub(last, big.NewInt(1))
+			}
+		}
+		if first.Cmp(last) > 0 {
+			continue
+		}
+		if cidr.IP.To4() != nil {
+			ranges4 = append(ranges4, [2]*big.Int{first, last})
+		} else {
+			ranges6 = append(ranges6, [2]*big.Int{first, last})
+		}
+	}
+	total := big.NewInt(0)
+	for _, ranges := range [][][2]*big.Int{ranges4, ranges6} {
+		sort.Slice(ranges, func(i, j int) bool { return ranges[i][0].Cmp(ranges[j][0]) < 0 })
+		var cur [2]*big.Int
+		for _, r := range ranges {
+			switch {
+			case cur[0] == nil:
+				cur = r
+			case r[0].Cmp(new(big.Int).Add(cur[1], big.NewInt(1))) <= 0:
+				if r[1].Cmp(cur[1]) > 0 {
+					cur[1] = r[1]
+				}
+			default:
+				total.Add(total, new(big.Int).Sub(cur[1], cur[0]))
+				total.Add(total, big.NewInt(1))
+				cur = r
+			}
+		}
+		if cur[0] != nil {
+			total.Add(total, new(big.Int).Sub(cur[1], cur[0]))
+			total.Add(total, big.NewInt(1))
+		}
+	}
+	return total
 }
 
 /*
