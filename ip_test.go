@@ -419,6 +419,108 @@ func TestFindMinCIDRResultOwnership(t *testing.T) {
 	}
 }
 
+func TestAggregateApproxIPv4To24(t *testing.T) {
+	parse := func(values ...string) []*net.IPNet {
+		var networks []*net.IPNet
+		for _, value := range values {
+			_, network, err := net.ParseCIDR(value)
+			require.NoError(t, err)
+			networks = append(networks, network)
+		}
+		return networks
+	}
+	tests := []struct {
+		name     string
+		input    []*net.IPNet
+		expected []string
+		err      string
+	}{
+		{
+			name:     "sparse ips",
+			input:    parse("1.1.1.1/32", "1.1.1.16/32", "1.1.1.31/32"),
+			expected: []string{"1.1.1.0/27"},
+		},
+		{
+			name:     "ip inside a /24 input",
+			input:    parse("192.168.1.0/24", "192.168.1.7/32"),
+			expected: []string{"192.168.1.0/24"},
+		},
+		{
+			name:     "ip inside a /25 input",
+			input:    parse("10.0.0.0/25", "10.0.0.5/32"),
+			expected: []string{"10.0.0.0/25"},
+		},
+		{
+			name:     "one block per /24",
+			input:    parse("10.0.0.1/32", "10.0.0.2/32", "10.0.1.200/32"),
+			expected: []string{"10.0.0.0/30", "10.0.1.200/32"},
+		},
+		{
+			name: "16-byte ips",
+			input: []*net.IPNet{
+				{IP: net.ParseIP("10.0.0.1"), Mask: net.CIDRMask(32, 32)},
+				{IP: net.ParseIP("10.0.0.2"), Mask: net.CIDRMask(32, 32)},
+			},
+			expected: []string{"10.0.0.0/30"},
+		},
+		{
+			name: "16-byte ipv4 masks",
+			input: []*net.IPNet{
+				{IP: net.ParseIP("10.0.0.0"), Mask: net.IPMask(net.ParseIP("255.255.255.0"))},
+				{IP: net.ParseIP("10.0.1.0"), Mask: net.IPMask(net.ParseIP("255.255.255.0"))},
+				{IP: net.ParseIP("10.0.1.5"), Mask: net.CIDRMask(128, 128)},
+			},
+			expected: []string{"10.0.0.0/24", "10.0.1.0/24"},
+		},
+		{
+			name:  "ipv6 between ipv4 networks",
+			input: parse("1.1.1.1/32", "2001:db8::1/128", "200.0.0.1/32"),
+			err:   "only ipv4 is supported",
+		},
+		{
+			name:  "ipv6 first",
+			input: parse("2001:db8::1/128", "10.0.0.1/32"),
+			err:   "only ipv4 is supported",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var before []string
+			for _, network := range tt.input {
+				before = append(before, network.String())
+			}
+			result, err := AggregateApproxIPv4To24(tt.input)
+			if tt.err != "" {
+				require.EqualError(t, err, tt.err)
+				require.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			var got []string
+			for _, network := range result {
+				got = append(got, network.String())
+			}
+			require.Equal(t, tt.expected, got)
+			for _, network := range tt.input {
+				ones := ipv4PrefixLen(network.Mask)
+				covered := false
+				for _, block := range result {
+					blockOnes, _ := block.Mask.Size()
+					if blockOnes <= ones && block.Contains(network.IP) {
+						covered = true
+					}
+				}
+				require.True(t, covered, "%s is outside %v", network, got)
+			}
+			var after []string
+			for _, network := range tt.input {
+				after = append(after, network.String())
+			}
+			require.ElementsMatch(t, before, after, "input networks changed")
+		})
+	}
+}
+
 func TestGetCIDRFromIPRangeLeadingZeroIPv6(t *testing.T) {
 	cases := []struct {
 		first, last string

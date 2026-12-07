@@ -517,39 +517,32 @@ func AggregateApproxIPv4To24(ips []*net.IPNet) ([]*net.IPNet, error) {
 	sort.Slice(ips, func(i, j int) bool {
 		return bytes.Compare(ips[i].IP, ips[j].IP) < 0
 	})
-	// Parse IP addresses
-	ip1 := ips[0].IP
-	ip2 := ips[len(ips)-1].IP
-
-	bothIPv4 := IsIPv4(ip1) && IsIPv4(ip2)
-
-	if !bothIPv4 {
-		return nil, errors.New("only ipv4 is supported")
-	}
-
-	if ip1 == nil || ip2 == nil {
-		return nil, errors.New("invalid IP address")
+	// Check every network: an IPv6 one can sort between IPv4 ones.
+	for _, ip := range ips {
+		if !IsIPv4(ip.IP) {
+			return nil, errors.New("only ipv4 is supported")
+		}
 	}
 
 	cidrs := make(map[string]*net.IPNet)
 	for _, ip := range ips {
 		if n, ok := cidrs[ip.IP.Mask(net.CIDRMask(24, 32)).String()]; ok {
-			var baseNet byte
-			var nowN, newN byte
-			for i := 8; i > 0; i-- {
-				nowN = n.IP[3] & (1 << (i - 1)) >> (i - 1)
-				newN = ip.IP[3] & (1 << (i - 1)) >> (i - 1)
-				if nowN&newN == 1 {
-					baseNet += 1 << (i - 1)
-				}
-				if nowN^newN == 1 {
-					n.Mask = net.CIDRMask(32-i, 32)
-					n.IP[3] = baseNet
-					break
-				}
+			// Widen the block until it also holds the new network. The block
+			// never gets narrower, so the networks merged so far stay inside.
+			blockOnes, _ := n.Mask.Size()
+			ones := min(blockOnes, ipv4PrefixLen(ip.Mask))
+			for ones > 24 && !n.IP.Mask(net.CIDRMask(ones, 32)).Equal(ip.IP.Mask(net.CIDRMask(ones, 32))) {
+				ones--
 			}
+			n.Mask = net.CIDRMask(ones, 32)
+			n.IP = n.IP.Mask(n.Mask)
 		} else {
-			cidrs[ip.IP.Mask(net.CIDRMask(24, 32)).String()] = ip
+			// Copy the network so widening it does not change the caller's input.
+			mask := net.CIDRMask(ipv4PrefixLen(ip.Mask), 32)
+			cidrs[ip.IP.Mask(net.CIDRMask(24, 32)).String()] = &net.IPNet{
+				IP:   ip.IP.To4().Mask(mask),
+				Mask: mask,
+			}
 		}
 	}
 
@@ -563,6 +556,16 @@ func AggregateApproxIPv4To24(ips []*net.IPNet) ([]*net.IPNet, error) {
 		return bytes.Compare(approxIPs[i].IP, approxIPs[j].IP) < 0
 	})
 	return approxIPs, nil
+}
+
+// ipv4PrefixLen returns the prefix length of an IPv4 mask, which may be
+// given in its 16-byte form (for example net.IPMask(net.ParseIP("255.255.255.0"))).
+func ipv4PrefixLen(mask net.IPMask) int {
+	if len(mask) == net.IPv6len {
+		mask = mask[net.IPv6len-net.IPv4len:]
+	}
+	ones, _ := mask.Size()
+	return ones
 }
 
 // FindMinCIDR finds the most specific CIDR containing all given IPs
