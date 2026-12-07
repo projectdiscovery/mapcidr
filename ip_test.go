@@ -433,6 +433,7 @@ func TestAggregateApproxIPv4To24(t *testing.T) {
 		name     string
 		input    []*net.IPNet
 		expected []string
+		err      string
 	}{
 		{
 			name:     "sparse ips",
@@ -462,6 +463,25 @@ func TestAggregateApproxIPv4To24(t *testing.T) {
 			},
 			expected: []string{"10.0.0.0/30"},
 		},
+		{
+			name: "16-byte ipv4 masks",
+			input: []*net.IPNet{
+				{IP: net.ParseIP("10.0.0.0"), Mask: net.IPMask(net.ParseIP("255.255.255.0"))},
+				{IP: net.ParseIP("10.0.1.0"), Mask: net.IPMask(net.ParseIP("255.255.255.0"))},
+				{IP: net.ParseIP("10.0.1.5"), Mask: net.CIDRMask(128, 128)},
+			},
+			expected: []string{"10.0.0.0/24", "10.0.1.0/24"},
+		},
+		{
+			name:  "ipv6 between ipv4 networks",
+			input: parse("1.1.1.1/32", "2001:db8::1/128", "200.0.0.1/32"),
+			err:   "only ipv4 is supported",
+		},
+		{
+			name:  "ipv6 first",
+			input: parse("2001:db8::1/128", "10.0.0.1/32"),
+			err:   "only ipv4 is supported",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -470,6 +490,11 @@ func TestAggregateApproxIPv4To24(t *testing.T) {
 				before = append(before, network.String())
 			}
 			result, err := AggregateApproxIPv4To24(tt.input)
+			if tt.err != "" {
+				require.EqualError(t, err, tt.err)
+				require.Nil(t, result)
+				return
+			}
 			require.NoError(t, err)
 			var got []string
 			for _, network := range result {
@@ -477,7 +502,7 @@ func TestAggregateApproxIPv4To24(t *testing.T) {
 			}
 			require.Equal(t, tt.expected, got)
 			for _, network := range tt.input {
-				ones, _ := network.Mask.Size()
+				ones := ipv4PrefixLen(network.Mask)
 				covered := false
 				for _, block := range result {
 					blockOnes, _ := block.Mask.Size()

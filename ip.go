@@ -517,18 +517,11 @@ func AggregateApproxIPv4To24(ips []*net.IPNet) ([]*net.IPNet, error) {
 	sort.Slice(ips, func(i, j int) bool {
 		return bytes.Compare(ips[i].IP, ips[j].IP) < 0
 	})
-	// Parse IP addresses
-	ip1 := ips[0].IP
-	ip2 := ips[len(ips)-1].IP
-
-	bothIPv4 := IsIPv4(ip1) && IsIPv4(ip2)
-
-	if !bothIPv4 {
-		return nil, errors.New("only ipv4 is supported")
-	}
-
-	if ip1 == nil || ip2 == nil {
-		return nil, errors.New("invalid IP address")
+	// Check every network: an IPv6 one can sort between IPv4 ones.
+	for _, ip := range ips {
+		if !IsIPv4(ip.IP) {
+			return nil, errors.New("only ipv4 is supported")
+		}
 	}
 
 	cidrs := make(map[string]*net.IPNet)
@@ -566,12 +559,12 @@ func AggregateApproxIPv4To24(ips []*net.IPNet) ([]*net.IPNet, error) {
 }
 
 // ipv4PrefixLen returns the prefix length of an IPv4 mask, which may be
-// given in its 16-byte form.
+// given in its 16-byte form (for example net.IPMask(net.ParseIP("255.255.255.0"))).
 func ipv4PrefixLen(mask net.IPMask) int {
-	ones, bits := mask.Size()
-	if bits == 8*net.IPv6len {
-		ones -= 8 * (net.IPv6len - net.IPv4len)
+	if len(mask) == net.IPv6len {
+		mask = mask[net.IPv6len-net.IPv4len:]
 	}
+	ones, _ := mask.Size()
 	return ones
 }
 
