@@ -534,22 +534,22 @@ func AggregateApproxIPv4To24(ips []*net.IPNet) ([]*net.IPNet, error) {
 	cidrs := make(map[string]*net.IPNet)
 	for _, ip := range ips {
 		if n, ok := cidrs[ip.IP.Mask(net.CIDRMask(24, 32)).String()]; ok {
-			var baseNet byte
-			var nowN, newN byte
-			for i := 8; i > 0; i-- {
-				nowN = n.IP[3] & (1 << (i - 1)) >> (i - 1)
-				newN = ip.IP[3] & (1 << (i - 1)) >> (i - 1)
-				if nowN&newN == 1 {
-					baseNet += 1 << (i - 1)
-				}
-				if nowN^newN == 1 {
-					n.Mask = net.CIDRMask(32-i, 32)
-					n.IP[3] = baseNet
-					break
-				}
+			// Widen the block until it also holds the new network. The block
+			// never gets narrower, so the networks merged so far stay inside.
+			blockOnes, _ := n.Mask.Size()
+			ones := min(blockOnes, ipv4PrefixLen(ip.Mask))
+			for ones > 24 && !n.IP.Mask(net.CIDRMask(ones, 32)).Equal(ip.IP.Mask(net.CIDRMask(ones, 32))) {
+				ones--
 			}
+			n.Mask = net.CIDRMask(ones, 32)
+			n.IP = n.IP.Mask(n.Mask)
 		} else {
-			cidrs[ip.IP.Mask(net.CIDRMask(24, 32)).String()] = ip
+			// Copy the network so widening it does not change the caller's input.
+			mask := net.CIDRMask(ipv4PrefixLen(ip.Mask), 32)
+			cidrs[ip.IP.Mask(net.CIDRMask(24, 32)).String()] = &net.IPNet{
+				IP:   ip.IP.To4().Mask(mask),
+				Mask: mask,
+			}
 		}
 	}
 
@@ -563,6 +563,16 @@ func AggregateApproxIPv4To24(ips []*net.IPNet) ([]*net.IPNet, error) {
 		return bytes.Compare(approxIPs[i].IP, approxIPs[j].IP) < 0
 	})
 	return approxIPs, nil
+}
+
+// ipv4PrefixLen returns the prefix length of an IPv4 mask, which may be
+// given in its 16-byte form.
+func ipv4PrefixLen(mask net.IPMask) int {
+	ones, bits := mask.Size()
+	if bits == 8*net.IPv6len {
+		ones -= 8 * (net.IPv6len - net.IPv4len)
+	}
+	return ones
 }
 
 // FindMinCIDR finds the most specific CIDR containing all given IPs
