@@ -91,6 +91,9 @@ func SplitN(iprange string, n int) ([]*net.IPNet, error) {
 // SplitIPNetIntoN attempts to split a ipnet in the exact number of subnets
 func SplitIPNetIntoN(iprange *net.IPNet, n int) ([]*net.IPNet, error) {
 	var err error
+	if n <= 1 {
+		return []*net.IPNet{iprange}, nil
+	}
 	subnets := make([]*net.IPNet, 0, n)
 
 	prefixLen, bits := iprange.Mask.Size()

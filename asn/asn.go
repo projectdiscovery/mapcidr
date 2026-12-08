@@ -70,7 +70,14 @@ func GetIPAddressesAsStream(value string) (chan string, error) {
 // its possible to have an domain name starting with AS/as prefix.
 func IsASN(value string) bool {
 	if len(value) > 2 && strings.HasPrefix(strings.ToUpper(value), "AS") {
-		_, err := strconv.Atoi(value[2:])
+		for _, r := range value[2:] {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		// The digit scan accepts values beyond the 32-bit ASN space; a
+		// checked parse rejects them on overflow.
+		_, err := strconv.ParseUint(value[2:], 10, 32)
 		return err == nil
 	}
 	return false
