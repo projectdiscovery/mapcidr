@@ -3,6 +3,7 @@ package asn
 import (
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 
 	asnmap "github.com/projectdiscovery/asnmap/libs"
@@ -74,7 +75,10 @@ func IsASN(value string) bool {
 				return false
 			}
 		}
-		return true
+		// The digit scan accepts values beyond the 32-bit ASN space; a
+		// checked parse rejects them on overflow.
+		_, err := strconv.ParseUint(value[2:], 10, 32)
+		return err == nil
 	}
 	return false
 }
