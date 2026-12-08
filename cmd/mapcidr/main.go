@@ -253,10 +253,41 @@ func (options *Options) validateOptions() error {
 		return errors.New("both match and filter mode specified")
 	}
 
+	for _, item := range options.MatchIP {
+		if !isValidIPOrCIDR(item) {
+			return fmt.Errorf("invalid match-ip value %q, use an IP or CIDR", item)
+		}
+	}
+	for _, item := range options.FilterIP {
+		if !isValidIPOrCIDR(item) {
+			return fmt.Errorf("invalid filter-ip value %q, use an IP or CIDR", item)
+		}
+	}
+
+	if options.ShufflePorts != "" {
+		for _, p := range strings.Split(options.ShufflePorts, ",") {
+			port, err := strconv.Atoi(p)
+			if err != nil {
+				return fmt.Errorf("invalid shuffle-port value %q", p)
+			}
+			if port < 1 || port > 65535 {
+				return fmt.Errorf("shuffle-port %d out of range, use 1-65535", port)
+			}
+		}
+	}
+
 	if (options.SortAscending || options.SortDescending) && options.Aggregate {
 		return errors.New("can sort only IPs. sorting can't be used with aggregate")
 	}
 	return nil
+}
+
+func isValidIPOrCIDR(s string) bool {
+	if net.ParseIP(s) != nil {
+		return true
+	}
+	_, _, err := net.ParseCIDR(s)
+	return err == nil
 }
 
 func isValidIPFormat(format string) bool {
@@ -381,7 +412,7 @@ func sendToOutputChannel(ip string, channel chan string) {
 		if ip4 := ipnet.To4(); ip4 != nil {
 			channel <- ip4.String()
 		} else {
-			channel <- ip
+			gologger.Warning().Msgf("%s could not be mapped to IPv4\n", ip)
 		}
 	case options.ToIP6:
 		if ip6 := ipnet.To16(); ip6 != nil {
