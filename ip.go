@@ -1033,6 +1033,10 @@ func AlterIP(ip string, formats []string, zeroPadN int, zeroPadPermutation bool)
 
 	for _, format := range formats {
 		standardIP := net.ParseIP(ip)
+		// formats 3, 4 and 7 are built from the four IPv4 octets
+		if (format == "3" || format == "4" || format == "7") && standardIP.To4() == nil {
+			continue
+		}
 		switch format {
 		case "1":
 			// Dotted-decimal notation
