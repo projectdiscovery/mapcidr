@@ -3,7 +3,6 @@ package asn
 import (
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 
 	asnmap "github.com/projectdiscovery/asnmap/libs"
@@ -70,8 +69,12 @@ func GetIPAddressesAsStream(value string) (chan string, error) {
 // its possible to have an domain name starting with AS/as prefix.
 func IsASN(value string) bool {
 	if len(value) > 2 && strings.HasPrefix(strings.ToUpper(value), "AS") {
-		_, err := strconv.Atoi(value[2:])
-		return err == nil
+		for _, r := range value[2:] {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
