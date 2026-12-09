@@ -642,3 +642,133 @@ func TestToIPv4DropsUnconvertibleIPv6(t *testing.T) {
 	}
 	require.Equal(t, []string{"10.0.0.1"}, got)
 }
+
+const (
+	ipv4Net30 = "10.0.0.0/30"
+	ipv4Net29 = "10.0.0.0/29"
+	ipv4Net24 = "10.0.0.0/24"
+	ipv4Base  = "10.0.0.0"
+	ipv6Net   = "2001:db8::/126"
+	ipv6Base  = "2001:db8::"
+	ipv6Host1 = "2001:db8::1"
+)
+
+// runCommonFunc returns what commonFunc prints for cidr with the given -mi
+// and -fi entries, in order.
+func runCommonFunc(t *testing.T, matchIP, filterIP []string, cidr string) []string {
+	t.Helper()
+
+	opts := new(Options)
+	opts.MatchIP = matchIP
+	opts.FilterIP = filterIP
+
+	old := options
+
+	t.Cleanup(func() { options = old })
+
+	options = opts
+
+	ch := make(chan string, 1024)
+	commonFunc(cidr, ch)
+	close(ch)
+
+	var got []string
+	for ip := range ch {
+		got = append(got, ip)
+	}
+
+	return got
+}
+
+//nolint:paralleltest // commonFunc reads the package-level options.
+func TestCommonFuncMatchAndFilterIP(t *testing.T) {
+	tests := []struct {
+		name   string
+		match  []string
+		filter []string
+		cidr   string
+		want   []string
+	}{
+		{"FilterSingleIPv4", nil, []string{"10.0.0.1"}, ipv4Net30,
+			[]string{ipv4Base, "10.0.0.2", "10.0.0.3"}},
+		{"FilterCIDRv4", nil, []string{ipv4Net30}, ipv4Net29,
+			[]string{"10.0.0.4", "10.0.0.5", "10.0.0.6", "10.0.0.7"}},
+		{"FilterOverlapsInputTail", nil, []string{"10.0.0.2/31"}, ipv4Net30,
+			[]string{ipv4Base, "10.0.0.1"}},
+		{"FilterCIDRAndIPMixed", nil, []string{"10.0.0.0/31", "10.0.0.3"}, ipv4Net30,
+			[]string{"10.0.0.2"}},
+		{"FilterNoOverlap", nil, []string{"192.168.0.0/16"}, "10.0.0.0/31",
+			[]string{ipv4Base, "10.0.0.1"}},
+		{"FilterCoversInput", nil, []string{ipv4Net24}, ipv4Net30, nil},
+		{"FilterCIDRv6", nil, []string{"2001:db8::2/127"}, ipv6Net,
+			[]string{ipv6Base, ipv6Host1}},
+		{"FilterSingleIPv6", nil, []string{ipv6Host1}, ipv6Net,
+			[]string{ipv6Base, "2001:db8::2", "2001:db8::3"}},
+		{"FilterIPv6NoOverlap", nil, []string{"2001:db9::/112"}, "2001:db8::/127",
+			[]string{ipv6Base, ipv6Host1}},
+		{"FilterIPv6DoesNotTouchIPv4", nil, []string{"2001:db8::/112"}, "10.0.0.0/31",
+			[]string{ipv4Base, "10.0.0.1"}},
+		{"FilterIPv4DoesNotTouchIPv6", nil, []string{"10.0.0.0/16"}, "2001:db8::/127",
+			[]string{ipv6Base, ipv6Host1}},
+		{"FilterIPv4MappedCIDR", nil, []string{"::ffff:10.0.0.0/126"}, ipv4Net29,
+			[]string{"10.0.0.4", "10.0.0.5", "10.0.0.6", "10.0.0.7"}},
+		{"MatchSingleIPv4", []string{"10.0.0.2"}, nil, ipv4Net30,
+			[]string{"10.0.0.2"}},
+		{"MatchCIDRv4", []string{"10.0.0.2/31"}, nil, ipv4Net29,
+			[]string{"10.0.0.2", "10.0.0.3"}},
+		{"MatchCIDRAndIPMixed", []string{"10.0.0.0/31", "10.0.0.3"}, nil, ipv4Net30,
+			[]string{ipv4Base, "10.0.0.1", "10.0.0.3"}},
+		{"MatchNoOverlap", []string{"192.168.0.0/16"}, nil, "10.0.0.0/31", nil},
+		{"MatchCIDRv6", []string{"2001:db8::2/127"}, nil, ipv6Net,
+			[]string{"2001:db8::2", "2001:db8::3"}},
+		{"MatchSingleIPv6IgnoresCase", []string{"2001:DB8::1"}, nil, ipv6Net,
+			[]string{ipv6Host1}},
+		{"MatchIPv4MappedCIDR", []string{"::ffff:10.0.0.0/126"}, nil, ipv4Net29,
+			[]string{ipv4Base, "10.0.0.1", "10.0.0.2", "10.0.0.3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, runCommonFunc(t, tt.match, tt.filter, tt.cidr))
+		})
+	}
+}
+
+// -mi/-fi CIDRs are tested for membership, not expanded into one string per
+// address, so allocations per input CIDR do not grow with the filter's size
+// (a /108 holds 1,048,576 addresses).
+//
+//nolint:paralleltest // commonFunc reads the package-level options.
+func TestCommonFuncLargeFilterDoesNotExpand(t *testing.T) {
+	old := options
+
+	t.Cleanup(func() { options = old })
+
+	filter := new(Options)
+	filter.FilterIP = goflags.StringSlice{"2001:db8::/108"}
+	match := new(Options)
+	match.MatchIP = goflags.StringSlice{"2001:db8:101::/108"}
+
+	for _, opts := range []*Options{filter, match} {
+		options = opts
+		allocs := testing.AllocsPerRun(3, func() {
+			ch := make(chan string, 256)
+			commonFunc("2001:db8:101::/120", ch)
+		})
+		// 256 addresses at a few allocations each; expansion costs over a million.
+		require.Less(t, allocs, 10_000.0)
+	}
+}
+
+func BenchmarkCommonFuncLargeFilter(b *testing.B) {
+	old := options
+
+	b.Cleanup(func() { options = old })
+
+	options = new(Options)
+	options.FilterIP = goflags.StringSlice{"2001:db8::/108"}
+
+	for b.Loop() {
+		ch := make(chan string, 256)
+		commonFunc("2001:db8:101::/120", ch)
+	}
+}
