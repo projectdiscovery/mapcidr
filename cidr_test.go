@@ -2,10 +2,13 @@ package mapcidr
 
 import (
 	"bytes"
+	"errors"
+	"math"
 	"math/big"
 	"net"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -269,6 +272,7 @@ func TestSplitByNumberPartitionsTheInput(t *testing.T) {
 		{name: "host count is not a power of two", iprange: "10.3.0.0/24", number: 3, want: 85},
 		{name: "host count above the range size", iprange: "10.3.0.0/24", number: 1000, want: 1},
 		{name: "power of two host count", iprange: "10.3.0.0/24", number: 16, want: 16},
+		{name: "IPv6 /64 with a host count that is not a power of two", iprange: net64, number: 99999999999999999, want: 184},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -283,6 +287,90 @@ func TestSplitByNumberPartitionsTheInput(t *testing.T) {
 			}
 
 			assertPartitionsInput(t, got, ipnet, tt.want)
+		})
+	}
+}
+
+const (
+	net63  = "2001:db8::/63"
+	net64  = "2001:db8::/64"
+	net65  = "2001:db8::/65"
+	net0v4 = "0.0.0.0/0"
+)
+
+// SplitByNumber splits IPv6 ranges of 2^64 addresses or more by host count,
+// which a uint64 address count cannot represent.
+func TestSplitByNumberLargeIPv6Ranges(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		iprange string
+		number  int
+		want    string
+	}{
+		{"IPv6 /63 with 2^62 hosts", net63, 1 << 62, `2001:db8::/66 2001:db8:0:0:4000::/66
+			2001:db8:0:0:8000::/66 2001:db8:0:0:c000::/66 2001:db8:0:1::/66
+			2001:db8:0:1:4000::/66 2001:db8:0:1:8000::/66 2001:db8:0:1:c000::/66`},
+		{"IPv6 /63 with the largest host count", net63, math.MaxInt, `2001:db8::/65
+			2001:db8:0:0:8000::/65 2001:db8:0:1::/65 2001:db8:0:1:8000::/65`},
+		{"IPv6 /64 with 2^62 hosts", net64, 1 << 62, `2001:db8::/66
+			2001:db8:0:0:4000::/66 2001:db8:0:0:8000::/66 2001:db8:0:0:c000::/66`},
+		{"IPv6 /64 with the largest host count", net64, math.MaxInt, `2001:db8::/65 2001:db8:0:0:8000::/65`},
+		{"IPv6 /65 with 2^61 hosts", net65, 1 << 61, `2001:db8::/67
+			2001:db8:0:0:2000::/67 2001:db8:0:0:4000::/67 2001:db8:0:0:6000::/67`},
+		{"IPv6 host count above the range size", "2001:db8::/120", 1000, `2001:db8::/120`},
+		{"IPv4 /8", "10.0.0.0/8", 1 << 22, `10.0.0.0/10 10.64.0.0/10 10.128.0.0/10 10.192.0.0/10`},
+		{"IPv4 /0", net0v4, 1 << 30, `0.0.0.0/2 64.0.0.0/2 128.0.0.0/2 192.0.0.0/2`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := SplitByNumber(test.iprange, test.number)
+			if err != nil {
+				t.Fatalf("SplitByNumber(%q, %d) unexpected error: %v", test.iprange, test.number, err)
+			}
+
+			gotStrings := make([]string, 0, len(got))
+			for _, subnet := range got {
+				gotStrings = append(gotStrings, subnet.String())
+			}
+
+			if want := strings.Fields(test.want); !reflect.DeepEqual(gotStrings, want) {
+				t.Errorf("SplitByNumber(%q, %d) = %v, want %v", test.iprange, test.number, gotStrings, want)
+			}
+		})
+	}
+}
+
+// A split count above math.MaxUint32, the most splitIPNet can represent, is an
+// error, not a panic, an out-of-memory crash or a wrapped result.
+func TestSplitByNumberTooManySubnets(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		iprange string
+		number  int
+	}{
+		{name: "IPv6 prefix 64 with one host per subnet", iprange: net64, number: 1},
+		{name: "IPv6 prefix 64 with 1024 hosts per subnet", iprange: net64, number: 1024},
+		{name: "IPv6 prefix 64 with 1000000 hosts per subnet", iprange: net64, number: 1000000},
+		{name: "IPv6 prefix 64 with 2^32 hosts per subnet", iprange: net64, number: 1 << 32},
+		{name: "IPv6 prefix 1", iprange: "::/1", number: math.MaxInt},
+		{name: "IPv6 prefix 0", iprange: "::/0", number: math.MaxInt},
+		{name: "IPv4 prefix 0 with one host per subnet", iprange: net0v4, number: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := SplitByNumber(test.iprange, test.number)
+			if !errors.Is(err, errTooManySubnets) {
+				t.Fatalf("SplitByNumber(%q, %d) error = %v, want %v; got %v",
+					test.iprange, test.number, err, errTooManySubnets, got)
+			}
 		})
 	}
 }
