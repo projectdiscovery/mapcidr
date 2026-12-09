@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -379,30 +380,37 @@ func main() {
 	}
 }
 
-func filterIPsFromFlagList(channel chan string, ip string, ipFlagList []string) {
-	if len(ipFlagList) == 0 {
-		sendToOutputChannel(ip, channel)
+func filterIPsFromFlagList(channel chan string, addr string, ipFlagList flagIPList) {
+	if ipFlagList.isEmpty() {
+		sendToOutputChannel(addr, channel)
 		return
 	}
 	if options.MatchIP != nil {
-		for _, item := range ipFlagList {
-			if strings.EqualFold(ip, item) {
-				sendToOutputChannel(ip, channel)
+		matched := ipFlagList.inNetworks(addr)
+
+		for _, item := range ipFlagList.ips {
+			if strings.EqualFold(addr, item) {
+				matched = true
 				break
 			}
 		}
+
+		if matched {
+			sendToOutputChannel(addr, channel)
+		}
 	} else if options.FilterIP != nil {
-		var contains = false
-		for _, item := range ipFlagList {
-			if ip == item {
+		var contains = ipFlagList.inNetworks(addr)
+
+		for _, item := range ipFlagList.ips {
+			if addr == item {
 				contains = true
 			}
 		}
 		if !contains {
-			sendToOutputChannel(ip, channel)
+			sendToOutputChannel(addr, channel)
 		}
 	} else {
-		sendToOutputChannel(ip, channel)
+		sendToOutputChannel(addr, channel)
 	}
 }
 func sendToOutputChannel(ip string, channel chan string) {
@@ -429,20 +437,45 @@ func sendToOutputChannel(ip string, channel chan string) {
 		channel <- ip
 	}
 }
-func prepareIPsFromCidrFlagList(items []string) []string {
-	var flagIPList []string
-	for _, item := range items {
-		if _, pCidr, err := net.ParseCIDR(item); err == nil && pCidr != nil {
-			if ips, err := mapcidr.IPAddressesAsStream(pCidr.String()); err == nil {
-				for ip := range ips {
-					flagIPList = append(flagIPList, ip)
-				}
-			}
-		} else {
-			flagIPList = append(flagIPList, item)
+
+// flagIPList holds the -mi/-fi entries. CIDRs stay as networks: expanding a
+// large one into addresses costs time and memory per input CIDR.
+type flagIPList struct {
+	ips      []string
+	networks []*net.IPNet
+}
+
+func (l flagIPList) isEmpty() bool {
+	return len(l.ips) == 0 && len(l.networks) == 0
+}
+
+func (l flagIPList) inNetworks(ip string) bool {
+	if len(l.networks) == 0 {
+		return false
+	}
+
+	parsed := net.ParseIP(ip)
+
+	for _, network := range l.networks {
+		if network.Contains(parsed) {
+			return true
 		}
 	}
-	return flagIPList
+
+	return false
+}
+
+func prepareIPsFromCidrFlagList(items []string) flagIPList {
+	var flagIPs flagIPList
+	for _, item := range items {
+		if _, pCidr, err := net.ParseCIDR(item); err == nil && pCidr != nil {
+			flagIPs.networks = append(flagIPs.networks, pCidr)
+		} else {
+			flagIPs.ips = append(flagIPs.ips, item)
+		}
+	}
+
+	return flagIPs
 }
 func cidrsToNetworks(cidrs []string) ([]*net.IPNet, error) {
 	networks := make([]*net.IPNet, 0, len(cidrs))
@@ -790,9 +823,7 @@ func commonFunc(cidr string, outputchan chan string) {
 			outputchan <- subnet.String()
 		}
 	} else {
-		var ipFlagList []string
-		ipFlagList = append(ipFlagList, prepareIPsFromCidrFlagList(options.MatchIP)...)
-		ipFlagList = append(ipFlagList, prepareIPsFromCidrFlagList(options.FilterIP)...)
+		ipFlagList := prepareIPsFromCidrFlagList(slices.Concat(options.MatchIP, options.FilterIP))
 
 		ips, err := mapcidr.IPAddressesAsStream(cidr)
 		if err != nil {
