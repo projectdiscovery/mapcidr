@@ -642,3 +642,48 @@ func TestToIPv4DropsUnconvertibleIPv6(t *testing.T) {
 	}
 	require.Equal(t, []string{"10.0.0.1"}, got)
 }
+
+// A stdin line is a CIDR, IP or range, never the path of a file to read.
+// -cl keeps its documented file support.
+func TestStdinLineIsNotReadAsFile(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+
+		main()
+		os.Exit(0) // keep the test framework's "PASS" out of stdout
+	}
+
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "targets.txt"), []byte("192.0.2.0/30\n"), 0o600))
+
+	run := func(args, stdin string) (string, string, error) {
+		var stdout, stderr strings.Builder
+
+		self := "-test.run=^TestStdinLineIsNotReadAsFile$"
+		cmd := exec.CommandContext(t.Context(), os.Args[0], self) //nolint:gosec // re-exec of the test binary
+		cmd.Dir = dir
+
+		cmd.Env = append(os.Environ(), "MAPCIDR_TEST_MAIN_ARGS="+args)
+		cmd.Stdin = strings.NewReader(stdin)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+
+		return stdout.String(), stderr.String(), err
+	}
+
+	stdout, stderr, err := run("-duc -silent", "targets.txt\n")
+	require.Error(t, err, "a file name on stdin must be rejected")
+	require.NotContains(t, stdout, "192.0.2.")
+	require.Contains(t, stderr, "invalid CIDR address: targets.txt")
+
+	stdout, _, err = run("-duc -silent", "192.0.2.0/31,192.0.2.4\n")
+	require.NoError(t, err)
+	require.Equal(t, "192.0.2.0\n192.0.2.1\n192.0.2.4\n", stdout)
+
+	stdout, _, err = run("-duc -silent -cl targets.txt", "")
+	require.NoError(t, err)
+	require.Equal(t, "192.0.2.0\n192.0.2.1\n192.0.2.2\n192.0.2.3\n", stdout)
+}
