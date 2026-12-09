@@ -1,6 +1,6 @@
 .vscode
 .devcontainer
-mapcidr
+/mapcidr
 cmd/mapcidr/mapcidr
 cmd/integration-test/mapcidr
 cmd/integration-test/integration-test

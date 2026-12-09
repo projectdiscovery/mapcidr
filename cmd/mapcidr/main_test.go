@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/ipranger"
 
 	"github.com/stretchr/testify/require"
@@ -586,4 +587,58 @@ func TestParseOptionsValidatesIPFormatsBeforeExpansion(t *testing.T) {
 
 	require.NoError(t, run("0"))
 	require.Error(t, run("0,99"))
+}
+
+func baseValidOptions() *Options {
+	return &Options{FileCidr: goflags.StringSlice{"10.0.0.1"}}
+}
+
+// -mi and -fi entries must be valid IPs or CIDRs. A typo like a bad file
+// name must fail loudly instead of silently matching nothing.
+func TestValidateMatchAndFilterIPEntries(t *testing.T) {
+	o := baseValidOptions()
+	o.MatchIP = goflags.StringSlice{"10.0.0.1", "192.168.0.0/24", "::1"}
+	require.NoError(t, o.validateOptions())
+
+	o = baseValidOptions()
+	o.MatchIP = goflags.StringSlice{"bogus"}
+	require.Error(t, o.validateOptions(), "invalid -mi entry must be rejected")
+
+	o = baseValidOptions()
+	o.FilterIP = goflags.StringSlice{"bogus"}
+	require.Error(t, o.validateOptions(), "invalid -fi entry must be rejected")
+}
+
+// -sp ports must be real TCP/UDP ports. 0 silently drops the input and
+// values above 65535 produce invalid ip:port output.
+func TestValidateShufflePorts(t *testing.T) {
+	o := baseValidOptions()
+	o.Shuffle = true
+	o.ShufflePorts = "80,443"
+	require.NoError(t, o.validateOptions())
+
+	for _, bad := range []string{"0", "70000", "-1", "abc", "80,,443"} {
+		o = baseValidOptions()
+		o.Shuffle = true
+		o.ShufflePorts = bad
+		require.Error(t, o.validateOptions(), "port list %q must be rejected", bad)
+	}
+}
+
+// -t4 converts to IPv4. A pure IPv6 address has no IPv4 form; it must be
+// dropped with a warning (like -t6 does), not echoed into IPv4 output.
+func TestToIPv4DropsUnconvertibleIPv6(t *testing.T) {
+	old := options
+	t.Cleanup(func() { options = old })
+	options = &Options{ToIP4: true}
+
+	ch := make(chan string, 2)
+	sendToOutputChannel("2001:db8::1", ch)
+	sendToOutputChannel("::ffff:10.0.0.1", ch)
+	close(ch)
+	var got []string
+	for ip := range ch {
+		got = append(got, ip)
+	}
+	require.Equal(t, []string{"10.0.0.1"}, got)
 }
