@@ -84,9 +84,10 @@ func SplitIPNetByNumber(ipnet *net.IPNet, number int) ([]*net.IPNet, error) {
 	// round the result down
 	optimalSplit.Quo(optimalSplit, big.NewInt(int64(number)))
 
-	if optimalSplit.Cmp(big.NewInt(math.MaxUint32)) > 0 {
+	const maxSplitSubnets = 1 << 20
+	if optimalSplit.Cmp(big.NewInt(maxSplitSubnets)) > 0 {
 		return nil, fmt.Errorf("%w: splitting %s into subnets of %d hosts gives %s subnets, more than %d; "+
-			"use a larger host count", errTooManySubnets, ipnet, number, optimalSplit, uint32(math.MaxUint32))
+			"use a larger host count", errTooManySubnets, ipnet, number, optimalSplit, maxSplitSubnets)
 	}
 
 	return SplitIPNetIntoN(ipnet, int(optimalSplit.Int64()))

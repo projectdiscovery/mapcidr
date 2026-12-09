@@ -8,6 +8,7 @@ import (
 	"net"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -306,7 +307,7 @@ func TestSplitByNumberLargeIPv6Ranges(t *testing.T) {
 	tests := []struct {
 		name    string
 		iprange string
-		number  int
+		number  uint64
 		want    string
 	}{
 		{"IPv6 /63 with 2^62 hosts", net63, 1 << 62, `2001:db8::/66 2001:db8:0:0:4000::/66
@@ -326,8 +327,11 @@ func TestSplitByNumberLargeIPv6Ranges(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			if strconv.IntSize < 64 && test.number > math.MaxInt {
+				t.Skip("host count exceeds 32-bit int")
+			}
 
-			got, err := SplitByNumber(test.iprange, test.number)
+			got, err := SplitByNumber(test.iprange, int(test.number))
 			if err != nil {
 				t.Fatalf("SplitByNumber(%q, %d) unexpected error: %v", test.iprange, test.number, err)
 			}
@@ -352,12 +356,13 @@ func TestSplitByNumberTooManySubnets(t *testing.T) {
 	tests := []struct {
 		name    string
 		iprange string
-		number  int
+		number  uint64
 	}{
 		{name: "IPv6 prefix 64 with one host per subnet", iprange: net64, number: 1},
 		{name: "IPv6 prefix 64 with 1024 hosts per subnet", iprange: net64, number: 1024},
 		{name: "IPv6 prefix 64 with 1000000 hosts per subnet", iprange: net64, number: 1000000},
 		{name: "IPv6 prefix 64 with 2^32 hosts per subnet", iprange: net64, number: 1 << 32},
+		{name: "IPv6 prefix 64 with 2^33 hosts per subnet", iprange: net64, number: 1 << 33},
 		{name: "IPv6 prefix 1", iprange: "::/1", number: math.MaxInt},
 		{name: "IPv6 prefix 0", iprange: "::/0", number: math.MaxInt},
 		{name: "IPv4 prefix 0 with one host per subnet", iprange: net0v4, number: 1},
@@ -365,8 +370,11 @@ func TestSplitByNumberTooManySubnets(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			if strconv.IntSize < 64 && test.number > math.MaxInt {
+				t.Skip("host count exceeds 32-bit int")
+			}
 
-			got, err := SplitByNumber(test.iprange, test.number)
+			got, err := SplitByNumber(test.iprange, int(test.number))
 			if !errors.Is(err, errTooManySubnets) {
 				t.Fatalf("SplitByNumber(%q, %d) error = %v, want %v; got %v",
 					test.iprange, test.number, err, errTooManySubnets, got)
