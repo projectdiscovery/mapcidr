@@ -349,7 +349,10 @@ func main() {
 	if fileutil.HasStdin() {
 		if err := readInputLines(os.Stdin, func(line string) {
 			// comma-split and normalize like -cl, but never read a file
-			values, _ := goflags.ToStringSlice(line, goflags.NormalizedStringSliceOptions)
+			values, err := goflags.ToStringSlice(line, goflags.NormalizedStringSliceOptions)
+			if err != nil {
+				closeAndFatal("could not parse input %q: %s", line, err)
+			}
 			options.FileCidr = append(options.FileCidr, values...)
 		}); err != nil {
 			closeAndFatal("could not read input: %s", err)

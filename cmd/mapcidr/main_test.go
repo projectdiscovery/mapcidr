@@ -686,4 +686,9 @@ func TestStdinLineIsNotReadAsFile(t *testing.T) {
 	stdout, _, err = run("-duc -silent -cl targets.txt", "")
 	require.NoError(t, err)
 	require.Equal(t, "192.0.2.0\n192.0.2.1\n192.0.2.2\n192.0.2.3\n", stdout)
+
+	stdout, stderr, err = run("-duc -silent", "\"192.0.2.0/24\n")
+	require.Error(t, err, "malformed quoted stdin line must be rejected")
+	require.Empty(t, stdout)
+	require.Contains(t, stderr, "could not parse input")
 }
