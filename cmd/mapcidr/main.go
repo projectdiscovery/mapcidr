@@ -349,7 +349,12 @@ func main() {
 	// closeAndFatal, which reads rangerCloser while process assigns it
 	if fileutil.HasStdin() {
 		if err := readInputLines(os.Stdin, func(line string) {
-			_ = options.FileCidr.Set(line)
+			// comma-split and normalize like -cl, but never read a file
+			values, err := goflags.ToStringSlice(line, goflags.NormalizedStringSliceOptions)
+			if err != nil {
+				closeAndFatal("could not parse input %q: %s", line, err)
+			}
+			options.FileCidr = append(options.FileCidr, values...)
 		}); err != nil {
 			closeAndFatal("could not read input: %s", err)
 		}
