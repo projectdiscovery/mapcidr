@@ -56,9 +56,14 @@ func AddressCountIpnet(network *net.IPNet) uint64 {
 	return 1 << (uint64(bits) - uint64(prefixLen))
 }
 
-// errTooManySubnets reports a split into more than math.MaxUint32 subnets,
+// errTooManySubnets reports a split into more than maxSplitSubnets subnets,
 // the most splitIPNet can represent.
 var errTooManySubnets = errors.New("too many subnets")
+
+// maxSplitSubnets bounds the subnets one split may allocate. It fits a /8
+// split into single-host subnets (2^24) and stops larger requests before they
+// allocate.
+const maxSplitSubnets = 1 << 24
 
 // SplitByNumber splits the given cidr into subnets with the closest
 // number of hosts per subnet.

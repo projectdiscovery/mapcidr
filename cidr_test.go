@@ -267,7 +267,7 @@ func TestSplitByNumberPartitionsTheInput(t *testing.T) {
 	tests := []struct {
 		name    string
 		iprange string
-		number  int
+		number  uint64
 		want    int
 	}{
 		{name: "host count is not a power of two", iprange: "10.3.0.0/24", number: 3, want: 85},
@@ -277,12 +277,15 @@ func TestSplitByNumberPartitionsTheInput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if strconv.IntSize < 64 && tt.number > math.MaxInt {
+				t.Skip("host count exceeds 32-bit int")
+			}
 			_, ipnet, err := net.ParseCIDR(tt.iprange)
 			if err != nil {
 				t.Fatalf("Failed to parse CIDR %s: %v", tt.iprange, err)
 			}
 
-			got, err := SplitByNumber(tt.iprange, tt.number)
+			got, err := SplitByNumber(tt.iprange, int(tt.number))
 			if err != nil {
 				t.Fatalf("SplitByNumber() unexpected error: %v", err)
 			}
@@ -313,11 +316,11 @@ func TestSplitByNumberLargeIPv6Ranges(t *testing.T) {
 		{"IPv6 /63 with 2^62 hosts", net63, 1 << 62, `2001:db8::/66 2001:db8:0:0:4000::/66
 			2001:db8:0:0:8000::/66 2001:db8:0:0:c000::/66 2001:db8:0:1::/66
 			2001:db8:0:1:4000::/66 2001:db8:0:1:8000::/66 2001:db8:0:1:c000::/66`},
-		{"IPv6 /63 with the largest host count", net63, math.MaxInt, `2001:db8::/65
+		{"IPv6 /63 with the largest host count", net63, math.MaxInt64, `2001:db8::/65
 			2001:db8:0:0:8000::/65 2001:db8:0:1::/65 2001:db8:0:1:8000::/65`},
 		{"IPv6 /64 with 2^62 hosts", net64, 1 << 62, `2001:db8::/66
 			2001:db8:0:0:4000::/66 2001:db8:0:0:8000::/66 2001:db8:0:0:c000::/66`},
-		{"IPv6 /64 with the largest host count", net64, math.MaxInt, `2001:db8::/65 2001:db8:0:0:8000::/65`},
+		{"IPv6 /64 with the largest host count", net64, math.MaxInt64, `2001:db8::/65 2001:db8:0:0:8000::/65`},
 		{"IPv6 /65 with 2^61 hosts", net65, 1 << 61, `2001:db8::/67
 			2001:db8:0:0:2000::/67 2001:db8:0:0:4000::/67 2001:db8:0:0:6000::/67`},
 		{"IPv6 host count above the range size", "2001:db8::/120", 1000, `2001:db8::/120`},
@@ -348,8 +351,8 @@ func TestSplitByNumberLargeIPv6Ranges(t *testing.T) {
 	}
 }
 
-// A split count above math.MaxUint32, the most splitIPNet can represent, is an
-// error, not a panic, an out-of-memory crash or a wrapped result.
+// A split count above maxSplitSubnets is an error, not a panic, an
+// out-of-memory crash or a wrapped result.
 func TestSplitByNumberTooManySubnets(t *testing.T) {
 	t.Parallel()
 
