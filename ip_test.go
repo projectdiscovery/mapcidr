@@ -341,6 +341,27 @@ func TestFindMinCIDRIPv4(t *testing.T) {
 	}
 }
 
+// IPv6 addresses that differ in the first 64 bits need a prefix shorter than
+// /64. The result used to stop at /64 and left one of the addresses outside.
+func TestFindMinCIDRIPv6ShortPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		first, last, want string
+	}{
+		{"2001:db8::", "2001:db8:0:1::", "2001:db8::/63"},
+		{"2001:db8::", "2001:db9::", "2001:db8::/31"},
+		{"::", "ffff::", "::/0"},
+		{"2001:db8::", "2001:db8::8000:0:0:0", "2001:db8::/64"},
+	} {
+		networks := []*net.IPNet{
+			{IP: net.ParseIP(tc.first), Mask: net.CIDRMask(128, 128)},
+			{IP: net.ParseIP(tc.last), Mask: net.CIDRMask(128, 128)},
+		}
+		got, err := FindMinCIDR(networks)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got.String(), "%s - %s", tc.first, tc.last)
+	}
+}
+
 func TestFindMinCIDRRepresentations(t *testing.T) {
 	for _, tc := range []struct {
 		name string
