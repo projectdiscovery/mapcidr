@@ -60,10 +60,9 @@ func AddressCountIpnet(network *net.IPNet) uint64 {
 // the most splitIPNet can represent.
 var errTooManySubnets = errors.New("too many subnets")
 
-// maxSplitSubnets bounds the subnets one split may allocate. It fits a /8
-// split into single-host subnets (2^24) and stops larger requests before they
-// allocate.
-const maxSplitSubnets = 1 << 24
+// maxSplitSubnets bounds the subnets one split may allocate, stopping large
+// requests before they allocate.
+const maxSplitSubnets = 1 << 20
 
 // SplitByNumber splits the given cidr into subnets with the closest
 // number of hosts per subnet.
@@ -89,7 +88,6 @@ func SplitIPNetByNumber(ipnet *net.IPNet, number int) ([]*net.IPNet, error) {
 	// round the result down
 	optimalSplit.Quo(optimalSplit, big.NewInt(int64(number)))
 
-	const maxSplitSubnets = 1 << 20
 	if optimalSplit.Cmp(big.NewInt(maxSplitSubnets)) > 0 {
 		return nil, fmt.Errorf("%w: splitting %s into subnets of %d hosts gives %s subnets, more than %d; "+
 			"use a larger host count", errTooManySubnets, ipnet, number, optimalSplit, maxSplitSubnets)
