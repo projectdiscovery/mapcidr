@@ -2,6 +2,7 @@
 package mapcidr
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -47,13 +48,22 @@ func AddressCount(cidr string) (uint64, error) {
 // larger than /64 (e.g., /63, /48). Functions like SplitIPNetIntoN were
 // modified to work based on available prefix bits rather than the total address
 // count to avoid this overflow issue w/o requiring big.Int calcs for splitting.
-// But, direct usage of this function or functions relying on it
-// (like SplitIPNetByNumber) will still produce incorrect results for large IPv6
-// ranges.
+// But, direct usage of this function or functions relying on it (like
+// AddressCount and TotalIPSInCidrs) will still produce incorrect results for
+// large IPv6 ranges: a range of 2^64 or more addresses counts as zero.
 func AddressCountIpnet(network *net.IPNet) uint64 {
 	prefixLen, bits := network.Mask.Size()
 	return 1 << (uint64(bits) - uint64(prefixLen))
 }
+
+// errTooManySubnets reports a split into more than maxSplitSubnets subnets,
+// the most splitIPNet can represent.
+var errTooManySubnets = errors.New("too many subnets")
+
+// maxSplitSubnets bounds the subnets one split may allocate. It fits a /8
+// split into single-host subnets (2^24) and stops larger requests before they
+// allocate.
+const maxSplitSubnets = 1 << 24
 
 // SplitByNumber splits the given cidr into subnets with the closest
 // number of hosts per subnet.
@@ -72,11 +82,19 @@ func SplitIPNetByNumber(ipnet *net.IPNet, number int) ([]*net.IPNet, error) {
 		return nil, fmt.Errorf("hosts per subnet must be positive, got %d", number)
 	}
 
-	ipsNumber := AddressCountIpnet(ipnet)
+	// AddressCountIpnet wraps to zero from 2^64 addresses up, so count with
+	// big.Int.
+	prefixLen, bits := ipnet.Mask.Size()
+	optimalSplit := new(big.Int).Lsh(big.NewInt(1), uint(bits-prefixLen))
+	// round the result down
+	optimalSplit.Quo(optimalSplit, big.NewInt(int64(number)))
 
-	// truncate result to nearest uint64
-	optimalSplit := int(ipsNumber / uint64(number))
-	return SplitIPNetIntoN(ipnet, optimalSplit)
+	if optimalSplit.Cmp(big.NewInt(maxSplitSubnets)) > 0 {
+		return nil, fmt.Errorf("%w: splitting %s into subnets of %d hosts gives %s subnets, more than %d; "+
+			"use a larger host count", errTooManySubnets, ipnet, number, optimalSplit, maxSplitSubnets)
+	}
+
+	return SplitIPNetIntoN(ipnet, int(optimalSplit.Int64()))
 }
 
 // SplitN attempts to split a cidr in the exact number of subnets
