@@ -78,8 +78,8 @@ PROCESS:
 FILTER:
    -f4, -filter-ipv4         Filter IPv4 IPs from input
    -f6, -filter-ipv6         Filter IPv6 IPs from input
-   -skip-base                Skip base IPs (ending in .0) in output
-   -skip-broadcast           Skip broadcast IPs (ending in .255) in output
+   -skip-base                Skip the base IP of each CIDR in output
+   -skip-broadcast           Skip the broadcast IP of each CIDR in output
    -mi, -match-ip string[]   IP/CIDR/FILE containing list of IP/CIDR to match (comma-separated, file input)
    -fi, -filter-ip string[]  IP/CIDR/FILE containing list of IP/CIDR to filter (comma-separated, file input)
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -135,8 +136,8 @@ func ParseOptions() *Options {
 	flagSet.CreateGroup("filter", "Filter",
 		flagSet.BoolVarP(&options.FilterIP4, "filter-ipv4", "f4", false, "Filter IPv4 IPs from input"),
 		flagSet.BoolVarP(&options.FilterIP6, "filter-ipv6", "f6", false, "Filter IPv6 IPs from input"),
-		flagSet.BoolVar(&options.SkipBaseIP, "skip-base", false, "Skip base IPs (ending in .0) in output"),
-		flagSet.BoolVar(&options.SkipBroadcastIP, "skip-broadcast", false, "Skip broadcast IPs (ending in .255) in output"),
+		flagSet.BoolVar(&options.SkipBaseIP, "skip-base", false, "Skip the base IP of each CIDR in output"),
+		flagSet.BoolVar(&options.SkipBroadcastIP, "skip-broadcast", false, "Skip the broadcast IP of each CIDR in output"),
 		flagSet.StringSliceVarP(&options.MatchIP, "match-ip", "mi", nil, "IP/CIDR/FILE containing list of IP/CIDR to match (comma-separated, file input)", goflags.FileNormalizedStringSliceOptions),
 		flagSet.StringSliceVarP(&options.FilterIP, "filter-ip", "fi", nil, "IP/CIDR/FILE containing list of IP/CIDR to filter (comma-separated, file input)", goflags.FileNormalizedStringSliceOptions),
 	)
@@ -511,7 +512,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	defer wg.Done()
 	var (
 		allCidrs      []*net.IPNet
-		pCidr         *net.IPNet
+		skipCidrs     []*net.IPNet
 		ranger        *ipranger.IPRanger
 		err           error
 		hasSort       = options.SortAscending || options.SortDescending
@@ -538,11 +539,16 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		gologger.Fatal().Msgf(format, args...)
 	}
 	for cidr := range chancidr {
+		isPlainIP := false
 		// if it's an ip turn it into a cidr
 		if ip := net.ParseIP(cidr); ip != nil {
 			if options.FilterIP != nil && sliceutil.Contains(options.FilterIP, cidr) {
 				continue
 			}
+			if (options.SkipBaseIP && mapcidr.IsBaseIP(cidr)) || (options.SkipBroadcastIP && mapcidr.IsBroadcastIP(cidr)) {
+				continue
+			}
+			isPlainIP = true
 			if ip.To4() != nil && !strings.Contains(cidr, ":") {
 				cidr += "/32"
 			} else {
@@ -550,86 +556,115 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			}
 		}
 
-		cidrsToProcess := []string{cidr}
-		if len(options.FilterIP) > 0 && strings.Contains(cidr, "/") {
-			inputNetworks, err := cidrsToNetworks([]string{cidr})
-			if err != nil {
-				fatalf("%s\n", err)
+		if strings.Contains(cidr, "-") {
+			// Try to parse as multi-octet range
+			if strings.Count(cidr, ".") == 3 {
+				ips, err := mapcidr.ExpandIPPattern(cidr)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
+
+				for _, ip := range ips {
+					ipStr := ip.String()
+					if (options.SkipBaseIP && mapcidr.IsBaseIP(ipStr)) || (options.SkipBroadcastIP && mapcidr.IsBroadcastIP(ipStr)) {
+						continue
+					}
+					ipCidr := ipStr + "/32"
+					if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
+						_, ipnet, _ := net.ParseCIDR(ipCidr)
+						allCidrs = append(allCidrs, ipnet)
+						skipCidrs = append(skipCidrs, ipnet)
+					} else {
+						commonFuncWithSkip(ipCidr, outputchan, nil)
+					}
+				}
+				continue
 			}
+
+			// Add IPs into ipRangeList which are passed as input. Example - "192.168.0.0-192.168.0.5"
+			var ipRange []net.IP
+			for _, ipstr := range strings.Split(cidr, "-") {
+				ipRange = append(ipRange, net.ParseIP(ipstr))
+			}
+			if len(ipRange) > 2 {
+				fatalf("IP range can not have more than 2 values.")
+			}
+			ipRangeList = append(ipRangeList, ipRange)
+			continue
+		}
+
+		// Add ASN number
+		if asn.IsASN(cidr) {
+			asnNumberList = append(asnNumberList, cidr)
+			continue
+		}
+
+		// test if we have a cidr
+		_, origNet, err := net.ParseCIDR(cidr)
+		if err != nil {
+			fatalf("%s\n", err)
+		}
+
+		// filters ip4|ip6, by default do not filter
+		_, bits := origNet.Mask.Size()
+		isCidr4 := bits == mapcidr.DefaultMaskSize4
+		isCidr6 := bits > mapcidr.DefaultMaskSize4
+		isWrongIpType := (options.FilterIP4 && isCidr6) || (options.FilterIP6 && isCidr4)
+		if isWrongIpType {
+			continue
+		}
+
+		// Compute endpoint exclusions against the original input CIDR before
+		// RemoveCIDRs splits it into residual subnets.
+		var origSkip map[string]struct{}
+		if !isPlainIP && (options.SkipBaseIP || options.SkipBroadcastIP) {
+			origSkip = skippedAddresses(origNet)
+		}
+
+		cidrsToProcess := []*net.IPNet{origNet}
+		var trimmedNetworks []*net.IPNet
+		if options.Shuffle || hasSort || options.Count {
+			if isPlainIP {
+				trimmedNetworks = []*net.IPNet{origNet}
+			} else {
+				trimmedNetworks, err = trimCIDREndpoints(origNet, options.SkipBaseIP, options.SkipBroadcastIP)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
+			}
+		}
+
+		if len(options.FilterIP) > 0 {
 			filterNetworks, err := cidrsToNetworks(options.FilterIP)
 			if err != nil {
 				fatalf("%s\n", err)
 			}
-			newNetworks, err := mapcidr.RemoveCIDRs(inputNetworks, filterNetworks)
+			cidrsToProcess, err = mapcidr.RemoveCIDRs([]*net.IPNet{origNet}, filterNetworks)
 			if err != nil {
 				fatalf("%s\n", err)
 			}
-			cidrsToProcess = make([]string, 0, len(newNetworks))
-			for _, newNet := range newNetworks {
-				cidrsToProcess = append(cidrsToProcess, newNet.String())
+			if len(trimmedNetworks) > 0 {
+				filterNetworksCopy, err := cidrsToNetworks(options.FilterIP)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
+				trimmedNetworks, err = mapcidr.RemoveCIDRs(trimmedNetworks, filterNetworksCopy)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
 			}
 		}
 
-		for _, cidr := range cidrsToProcess {
-
-			if strings.Contains(cidr, "-") {
-				// Try to parse as multi-octet range
-				if strings.Count(cidr, ".") == 3 {
-					ips, err := mapcidr.ExpandIPPattern(cidr)
-					if err != nil {
-						fatalf("%s\n", err)
-					}
-
-					for _, ip := range ips {
-						ipCidr := ip.String() + "/32"
-						if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
-							_, ipnet, _ := net.ParseCIDR(ipCidr)
-							allCidrs = append(allCidrs, ipnet)
-						} else {
-							commonFunc(ipCidr, outputchan)
-						}
-					}
-					continue
-				}
-
-				// Add IPs into ipRangeList which are passed as input. Example - "192.168.0.0-192.168.0.5"
-				var ipRange []net.IP
-				for _, ipstr := range strings.Split(cidr, "-") {
-					ipRange = append(ipRange, net.ParseIP(ipstr))
-				}
-				if len(ipRange) > 2 {
-					fatalf("IP range can not have more than 2 values.")
-				}
-				ipRangeList = append(ipRangeList, ipRange)
-				continue
-			}
-
-			// Add ASN number
-			if asn.IsASN(cidr) {
-				asnNumberList = append(asnNumberList, cidr)
-				continue
-			}
-
-			// test if we have a cidr
-			if _, pCidr, err = net.ParseCIDR(cidr); err != nil {
-				fatalf("%s\n", err)
-			}
-
-			// filters ip4|ip6, by default do not filter
-			_, bits := pCidr.Mask.Size()
-			isCidr4 := bits == mapcidr.DefaultMaskSize4
-			isCidr6 := bits > mapcidr.DefaultMaskSize4
-			isWrongIpType := (options.FilterIP4 && isCidr6) || (options.FilterIP6 && isCidr4)
-			if isWrongIpType {
-				continue
-			}
-
-			// In case of coalesce/shuffle we need to know all the cidrs and aggregate them by calling the proper function
-			if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
-				_ = ranger.Add(cidr)
+		// In case of coalesce/shuffle we need to know all the cidrs and aggregate them by calling the proper function
+		if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
+			for _, pCidr := range cidrsToProcess {
+				_ = ranger.Add(pCidr.String())
 				allCidrs = append(allCidrs, pCidr)
-			} else {
-				commonFunc(cidr, outputchan)
+			}
+			skipCidrs = append(skipCidrs, trimmedNetworks...)
+		} else {
+			for _, pCidr := range cidrsToProcess {
+				commonFuncWithSkip(pCidr.String(), outputchan, origSkip)
 			}
 		}
 	}
@@ -639,11 +674,16 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		if err != nil {
 			fatalf("%s\n", err)
 		}
+		filtered, err := filterIPRangeSkip(ipRange[0], ipRange[1], cidrs, options.SkipBaseIP, options.SkipBroadcastIP)
+		if err != nil {
+			fatalf("%s\n", err)
+		}
 		if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
 			allCidrs = append(allCidrs, cidrs...)
+			skipCidrs = append(skipCidrs, filtered...)
 		} else {
-			for _, cidr := range cidrs {
-				commonFunc(cidr.String(), outputchan)
+			for _, cidr := range filtered {
+				commonFuncWithSkip(cidr.String(), outputchan, nil)
 			}
 		}
 	}
@@ -655,6 +695,13 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		}
 		if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
 			allCidrs = append(allCidrs, cidrs...)
+			for _, c := range cidrs {
+				trimmed, err := trimCIDREndpoints(c, options.SkipBaseIP, options.SkipBroadcastIP)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
+				skipCidrs = append(skipCidrs, trimmed...)
+			}
 		} else {
 			for _, cidr := range cidrs {
 				commonFunc(cidr.String(), outputchan)
@@ -674,15 +721,15 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				ports = append(ports, port)
 			}
 		}
-		if err := mapcidr.ValidateShuffleSize(allCidrs, len(ports)); err != nil {
+		if err := mapcidr.ValidateShuffleSize(skipCidrs, len(ports)); err != nil {
 			fatalf("%s\n", err)
 		}
 		if len(ports) > 0 {
-			for ip := range mapcidr.ShuffleCidrsWithPortsAndSeed(allCidrs, ports, time.Now().Unix()) {
+			for ip := range mapcidr.ShuffleCidrsWithPortsAndSeed(skipCidrs, ports, time.Now().Unix()) {
 				outputchan <- ip.String()
 			}
 		} else {
-			for ip := range mapcidr.ShuffleCidrsWithSeed(allCidrs, time.Now().Unix()) {
+			for ip := range mapcidr.ShuffleCidrsWithSeed(skipCidrs, time.Now().Unix()) {
 				outputchan <- ip.IP
 			}
 		}
@@ -700,7 +747,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	}
 
 	if hasSort {
-		ips := getIPList(allCidrs)
+		ips := getIPList(skipCidrs)
 		if options.SortDescending {
 			sort.Slice(ips, func(i, j int) bool {
 				return bytes.Compare(ips[j], ips[i]) < 0
@@ -726,9 +773,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	}
 
 	if options.Count {
-		includeBase := !options.SkipBaseIP
-		includeBroadcast := !options.SkipBroadcastIP
-		outputchan <- countUniqueIPs(includeBase, includeBroadcast, allCidrs).String()
+		outputchan <- countUniqueIPs(true, true, skipCidrs).String()
 	}
 	close(outputchan)
 }
@@ -794,11 +839,139 @@ func countUniqueIPs(includeBase, includeBroadcast bool, cidrs []*net.IPNet) *big
 	return total
 }
 
+// skippedAddresses returns the addresses the -skip-base and -skip-broadcast
+// flags drop from the given networks, as the strings the output emits. A base
+// or broadcast address belongs to the network it was expanded from, so an
+// address that merely ends in .0 or .255 inside a larger network is a host like
+// any other. A network of a single address has neither, which is why a /32 or
+// /128 is never trimmed.
+func skippedAddresses(cidrs ...*net.IPNet) map[string]struct{} {
+	skip := make(map[string]struct{}, 2*len(cidrs))
+	if !options.SkipBaseIP && !options.SkipBroadcastIP {
+		return skip
+	}
+	for _, cidr := range cidrs {
+		firstIP, lastIP, err := mapcidr.AddressRange(cidr)
+		if err != nil || firstIP.Equal(lastIP) {
+			continue
+		}
+		if options.SkipBaseIP {
+			skip[firstIP.String()] = struct{}{}
+		}
+		if options.SkipBroadcastIP {
+			skip[lastIP.String()] = struct{}{}
+		}
+	}
+	return skip
+}
+
+// trimCIDREndpoints removes the base and/or broadcast address from network and
+// returns the minimal CIDR blocks covering the remaining addresses. Evaluating
+// skip flags per input network before combining prevents an endpoint of a
+// smaller overlapping CIDR from dropping an interior host of a larger one.
+func trimCIDREndpoints(network *net.IPNet, skipBase, skipBroadcast bool) ([]*net.IPNet, error) {
+	if !skipBase && !skipBroadcast {
+		return []*net.IPNet{network}, nil
+	}
+	firstIP, lastIP, err := mapcidr.AddressRange(network)
+	if err != nil {
+		return nil, err
+	}
+	if firstIP.Equal(lastIP) {
+		return []*net.IPNet{network}, nil
+	}
+
+	var firstInt, lastInt *big.Int
+	var bits int
+	if first4, last4 := firstIP.To4(), lastIP.To4(); first4 != nil && last4 != nil {
+		firstInt = new(big.Int).SetBytes(first4)
+		lastInt = new(big.Int).SetBytes(last4)
+		bits = 32
+	} else {
+		firstInt = new(big.Int).SetBytes(firstIP.To16())
+		lastInt = new(big.Int).SetBytes(lastIP.To16())
+		bits = 128
+	}
+
+	one := big.NewInt(1)
+	if skipBase {
+		firstInt.Add(firstInt, one)
+	}
+	if skipBroadcast {
+		lastInt.Sub(lastInt, one)
+	}
+	if firstInt.Cmp(lastInt) > 0 {
+		return nil, nil
+	}
+	return mapcidr.GetCIDRFromIPRange(
+		mapcidr.IntegerToIP(firstInt, bits),
+		mapcidr.IntegerToIP(lastInt, bits),
+	)
+}
+
+// filterIPRangeSkip removes .0/.255 addresses from an IP range without treating
+// synthetic CIDR split boundaries produced by GetCIDRFromIPRange as network
+// endpoints.
+func filterIPRangeSkip(firstIP, lastIP net.IP, cidrs []*net.IPNet, skipBase, skipBroadcast bool) ([]*net.IPNet, error) {
+	if !skipBase && !skipBroadcast {
+		return cidrs, nil
+	}
+	first4, last4 := firstIP.To4(), lastIP.To4()
+	if first4 == nil || last4 == nil {
+		return cidrs, nil
+	}
+	firstVal := uint64(binary.BigEndian.Uint32(first4))
+	lastVal := uint64(binary.BigEndian.Uint32(last4))
+	if firstVal > lastVal {
+		return cidrs, nil
+	}
+
+	var toRemove []*net.IPNet
+	for net24 := firstVal & 0xffffff00; net24 <= (lastVal & 0xffffff00); net24 += 256 {
+		if skipBase && net24 >= firstVal && net24 <= lastVal {
+			ip := make(net.IP, 4)
+			binary.BigEndian.PutUint32(ip, uint32(net24))
+			toRemove = append(toRemove, &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)})
+		}
+		bcast := net24 | 0xff
+		if skipBroadcast && bcast >= firstVal && bcast <= lastVal {
+			ip := make(net.IP, 4)
+			binary.BigEndian.PutUint32(ip, uint32(bcast))
+			toRemove = append(toRemove, &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)})
+		}
+	}
+	if len(toRemove) == 0 {
+		return cidrs, nil
+	}
+	res, err := mapcidr.RemoveCIDRs(slices.Clone(cidrs), toRemove)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(res, func(i, j int) bool {
+		return bytes.Compare(res[i].IP.To16(), res[j].IP.To16()) < 0
+	})
+	return res, nil
+}
+
 /*
 The purpose of the function is split into subnets or split by no. of host or CIDR expansion.
 This gives us benefit of DRY and we can add new features here going forward.
 */
 func commonFunc(cidr string, outputchan chan string) {
+	var skip map[string]struct{}
+	if options.SkipBaseIP || options.SkipBroadcastIP {
+		// the network this cidr was expanded from decides where its base
+		// and broadcast address are
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			closeAndFatal("%s\n", err)
+		}
+		skip = skippedAddresses(network)
+	}
+	commonFuncWithSkip(cidr, outputchan, skip)
+}
+
+func commonFuncWithSkip(cidr string, outputchan chan string, skip map[string]struct{}) {
 	if options.Range {
 		_, network, err := net.ParseCIDR(cidr)
 		if err != nil {
@@ -835,6 +1008,9 @@ func commonFunc(cidr string, outputchan chan string) {
 			closeAndFatal("%s\n", err)
 		}
 		for ip := range ips {
+			if _, ok := skip[ip]; ok {
+				continue
+			}
 			filterIPsFromFlagList(outputchan, ip, ipFlagList)
 		}
 	}
@@ -868,12 +1044,6 @@ func writeOutput(f *os.File, outputchan chan string) error {
 			continue
 		}
 		if o == "" {
-			continue
-		}
-		if options.SkipBaseIP && mapcidr.IsBaseIP(o) {
-			continue
-		}
-		if options.SkipBroadcastIP && mapcidr.IsBroadcastIP(o) {
 			continue
 		}
 

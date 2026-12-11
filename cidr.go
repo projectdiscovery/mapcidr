@@ -11,26 +11,45 @@ import (
 
 // AddressRange returns the first and last addresses in the given CIDR range.
 func AddressRange(network *net.IPNet) (firstIP, lastIP net.IP, err error) {
-	firstIP = network.IP
+	prefixLen, maskBits := network.Mask.Size()
+	if maskBits == 0 {
+		return nil, nil, fmt.Errorf("invalid network mask: %s", network.Mask)
+	}
 
-	prefixLen, bits := network.Mask.Size()
-	if prefixLen == bits {
-		lastIP := make([]byte, len(firstIP))
+	var firstIPBytes []byte
+	switch maskBits {
+	case 32:
+		ip4 := network.IP.To4()
+		if ip4 == nil {
+			return nil, nil, fmt.Errorf("invalid IPv4 address for /%d mask: %s", prefixLen, network.IP)
+		}
+		firstIP = ip4.Mask(network.Mask)
+		firstIPBytes = firstIP
+	case 128:
+		ip16 := network.IP.To16()
+		if ip16 == nil {
+			return nil, nil, fmt.Errorf("invalid IPv6 address for /%d mask: %s", prefixLen, network.IP)
+		}
+		firstIP = ip16.Mask(network.Mask)
+		firstIPBytes = firstIP
+	default:
+		return nil, nil, fmt.Errorf("unsupported mask bit length: %d", maskBits)
+	}
+
+	if prefixLen == maskBits {
+		lastIP = make([]byte, len(firstIP))
 		copy(lastIP, firstIP)
 		return firstIP, lastIP, nil
 	}
 
-	firstIPInt, bits, err := IPToInteger(firstIP)
-	if err != nil {
-		return nil, nil, err
-	}
-	hostLen := uint(bits) - uint(prefixLen)
+	firstIPInt := new(big.Int).SetBytes(firstIPBytes)
+	hostLen := uint(maskBits - prefixLen)
 	lastIPInt := big.NewInt(1)
 	lastIPInt.Lsh(lastIPInt, hostLen)
 	lastIPInt.Sub(lastIPInt, big.NewInt(1))
 	lastIPInt.Or(lastIPInt, firstIPInt)
-	lastIP = IntegerToIP(lastIPInt, bits)
-	return
+	lastIP = IntegerToIP(lastIPInt, maskBits)
+	return firstIP, lastIP, nil
 }
 
 // AddressCount returns the number of IP addresses in a range
