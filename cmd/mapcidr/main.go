@@ -135,8 +135,8 @@ func ParseOptions() *Options {
 	flagSet.CreateGroup("filter", "Filter",
 		flagSet.BoolVarP(&options.FilterIP4, "filter-ipv4", "f4", false, "Filter IPv4 IPs from input"),
 		flagSet.BoolVarP(&options.FilterIP6, "filter-ipv6", "f6", false, "Filter IPv6 IPs from input"),
-		flagSet.BoolVar(&options.SkipBaseIP, "skip-base", false, "Skip base IPs (ending in .0) in output"),
-		flagSet.BoolVar(&options.SkipBroadcastIP, "skip-broadcast", false, "Skip broadcast IPs (ending in .255) in output"),
+		flagSet.BoolVar(&options.SkipBaseIP, "skip-base", false, "Skip the base IP of each CIDR in output"),
+		flagSet.BoolVar(&options.SkipBroadcastIP, "skip-broadcast", false, "Skip the broadcast IP of each CIDR in output"),
 		flagSet.StringSliceVarP(&options.MatchIP, "match-ip", "mi", nil, "IP/CIDR/FILE containing list of IP/CIDR to match (comma-separated, file input)", goflags.FileNormalizedStringSliceOptions),
 		flagSet.StringSliceVarP(&options.FilterIP, "filter-ip", "fi", nil, "IP/CIDR/FILE containing list of IP/CIDR to filter (comma-separated, file input)", goflags.FileNormalizedStringSliceOptions),
 	)
@@ -662,6 +662,13 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		}
 	}
 
+	// the paths below collect every input network before printing, so resolve
+	// the skip flags once against all of them
+	var skipEdges map[string]struct{}
+	if (options.SkipBaseIP || options.SkipBroadcastIP) && (options.Shuffle || hasSort) {
+		skipEdges = skippedAddresses(allCidrs...)
+	}
+
 	// Shuffle perform the aggregation
 	if options.Shuffle {
 		var ports []int
@@ -683,6 +690,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			}
 		} else {
 			for ip := range mapcidr.ShuffleCidrsWithSeed(allCidrs, time.Now().Unix()) {
+				if _, ok := skipEdges[ip.IP]; ok {
+					continue
+				}
 				outputchan <- ip.IP
 			}
 		}
@@ -711,6 +721,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			})
 		}
 		for _, ip := range ips {
+			if _, ok := skipEdges[ip.String()]; ok {
+				continue
+			}
 			outputchan <- ip.String()
 		}
 	}
@@ -794,6 +807,32 @@ func countUniqueIPs(includeBase, includeBroadcast bool, cidrs []*net.IPNet) *big
 	return total
 }
 
+// skippedAddresses returns the addresses the -skip-base and -skip-broadcast
+// flags drop from the given networks, as the strings the output emits. A base
+// or broadcast address belongs to the network it was expanded from, so an
+// address that merely ends in .0 or .255 inside a larger network is a host like
+// any other. A network of a single address has neither, which is why a /32 or
+// /128 is never trimmed.
+func skippedAddresses(cidrs ...*net.IPNet) map[string]struct{} {
+	skip := make(map[string]struct{}, 2*len(cidrs))
+	if !options.SkipBaseIP && !options.SkipBroadcastIP {
+		return skip
+	}
+	for _, cidr := range cidrs {
+		firstIP, lastIP, err := mapcidr.AddressRange(cidr)
+		if err != nil || firstIP.Equal(lastIP) {
+			continue
+		}
+		if options.SkipBaseIP {
+			skip[firstIP.String()] = struct{}{}
+		}
+		if options.SkipBroadcastIP {
+			skip[lastIP.String()] = struct{}{}
+		}
+	}
+	return skip
+}
+
 /*
 The purpose of the function is split into subnets or split by no. of host or CIDR expansion.
 This gives us benefit of DRY and we can add new features here going forward.
@@ -830,11 +869,25 @@ func commonFunc(cidr string, outputchan chan string) {
 	} else {
 		ipFlagList := prepareIPsFromCidrFlagList(slices.Concat(options.MatchIP, options.FilterIP))
 
+		var skip map[string]struct{}
+		if options.SkipBaseIP || options.SkipBroadcastIP {
+			// the network this cidr was expanded from decides where its base
+			// and broadcast address are
+			_, network, err := net.ParseCIDR(cidr)
+			if err != nil {
+				closeAndFatal("%s\n", err)
+			}
+			skip = skippedAddresses(network)
+		}
+
 		ips, err := mapcidr.IPAddressesAsStream(cidr)
 		if err != nil {
 			closeAndFatal("%s\n", err)
 		}
 		for ip := range ips {
+			if _, ok := skip[ip]; ok {
+				continue
+			}
 			filterIPsFromFlagList(outputchan, ip, ipFlagList)
 		}
 	}
@@ -868,12 +921,6 @@ func writeOutput(f *os.File, outputchan chan string) error {
 			continue
 		}
 		if o == "" {
-			continue
-		}
-		if options.SkipBaseIP && mapcidr.IsBaseIP(o) {
-			continue
-		}
-		if options.SkipBroadcastIP && mapcidr.IsBroadcastIP(o) {
 			continue
 		}
 
