@@ -729,8 +729,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				outputchan <- ip.String()
 			}
 		} else {
+			// printed like the expansion path, so -t4 / -t6 applies here too
 			for ip := range mapcidr.ShuffleCidrsWithSeed(skipCidrs, time.Now().Unix()) {
-				outputchan <- ip.IP
+				sendToOutputChannel(ip.IP, outputchan)
 			}
 		}
 	}
@@ -757,8 +758,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				return bytes.Compare(ips[i], ips[j]) < 0
 			})
 		}
+		// printed like the expansion path, so -t4 / -t6 applies here too
 		for _, ip := range ips {
-			outputchan <- ip.String()
+			sendToOutputChannel(ip.String(), outputchan)
 		}
 	}
 
