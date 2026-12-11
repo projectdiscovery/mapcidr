@@ -175,3 +175,266 @@ func TestSkipFlagsAgreeWithCount(t *testing.T) {
 		}
 	}
 }
+
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessSkipsIPv4MappedIPv6CIDRWithoutPanic(t *testing.T) {
+	want := []string{"10.0.0.1", "10.0.0.2"}
+
+	got := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"::ffff:10.0.0.0/126"},
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, want, got)
+
+	sorted := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"::ffff:10.0.0.0/126"},
+		SortAscending:   true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, want, sorted)
+
+	shuffled := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"::ffff:10.0.0.0/126"},
+		Shuffle:         true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.ElementsMatch(t, want, shuffled)
+
+	counted := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"::ffff:10.0.0.0/126"},
+		Count:           true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, []string{"2"}, counted)
+}
+
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessSkipFlagsWithFilterIPUsesOriginalCIDR(t *testing.T) {
+	want := []string{"10.0.0.1", "10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6"}
+
+	streamed := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"10.0.0.0/29"},
+		FilterIP:        []string{"10.0.0.2/32"},
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.ElementsMatch(t, want, streamed)
+
+	sorted := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"10.0.0.0/29"},
+		FilterIP:        []string{"10.0.0.2/32"},
+		SortAscending:   true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, want, sorted)
+
+	shuffled := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"10.0.0.0/29"},
+		FilterIP:        []string{"10.0.0.2/32"},
+		Shuffle:         true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.ElementsMatch(t, want, shuffled)
+
+	counted := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"10.0.0.0/29"},
+		FilterIP:        []string{"10.0.0.2/32"},
+		Count:           true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, []string{"5"}, counted)
+}
+
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessSkipFlagsOverlappingCIDRsKeepInteriorHosts(t *testing.T) {
+	cidrs := []string{"10.0.0.0/29", "10.0.0.0/30", "10.0.0.4/30"}
+	wantUnique := []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6"}
+
+	shuffled := runProcessSkipFlags(t, Options{
+		FileCidr:        cidrs,
+		Shuffle:         true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.ElementsMatch(t, wantUnique, shuffled)
+
+	sorted := runProcessSkipFlags(t, Options{
+		FileCidr:        cidrs,
+		SortAscending:   true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Contains(t, sorted, "10.0.0.3")
+	require.Contains(t, sorted, "10.0.0.4")
+	require.NotContains(t, sorted, "10.0.0.0")
+	require.NotContains(t, sorted, "10.0.0.7")
+
+	counted := runProcessSkipFlags(t, Options{
+		FileCidr:        cidrs,
+		Count:           true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, []string{"6"}, counted)
+}
+
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessSkipFlagsShuffleWithPorts(t *testing.T) {
+	got := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"10.0.0.64/30"},
+		Shuffle:         true,
+		ShufflePorts:    "80,443",
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.ElementsMatch(t, []string{
+		"10.0.0.65:80",
+		"10.0.0.65:443",
+		"10.0.0.66:80",
+		"10.0.0.66:443",
+	}, got)
+}
+
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessSkipFlagsPlainIPsAndMultiOctetRanges(t *testing.T) {
+	plain := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"192.168.1.0", "192.168.1.1", "192.168.1.255"},
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, []string{"192.168.1.1"}, plain)
+
+	multiOctet := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"192.168.0.0-2", "192.168.0.254-255"},
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, []string{"192.168.0.1", "192.168.0.2", "192.168.0.254"}, multiOctet)
+
+	multiOctetSorted := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"192.168.0.0-2", "192.168.0.254-255"},
+		SortAscending:   true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, []string{"192.168.0.1", "192.168.0.2", "192.168.0.254"}, multiOctetSorted)
+}
+
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessSkipFlagsIPRangeKeepsSplitBoundaryInteriorIPs(t *testing.T) {
+	want := []string{"192.168.0.1", "192.168.0.2", "192.168.0.3", "192.168.0.4", "192.168.0.5"}
+
+	streamed := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"192.168.0.0-192.168.0.5"},
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, want, streamed)
+
+	sorted := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"192.168.0.0-192.168.0.5"},
+		SortAscending:   true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, want, sorted)
+
+	shuffled := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"192.168.0.0-192.168.0.5"},
+		Shuffle:         true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.ElementsMatch(t, want, shuffled)
+
+	counted := runProcessSkipFlags(t, Options{
+		FileCidr:        []string{"192.168.0.0-192.168.0.5"},
+		Count:           true,
+		SkipBaseIP:      true,
+		SkipBroadcastIP: true,
+	})
+	require.Equal(t, []string{"5"}, counted)
+}
+
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessSkipFlagsSmallPrefixEdgeCases(t *testing.T) {
+	tests := []struct {
+		name          string
+		cidr          string
+		skipBase      bool
+		skipBroadcast bool
+		want          []string
+	}{
+		{
+			name:     "IPv4 /31 skip base",
+			cidr:     "10.0.0.0/31",
+			skipBase: true,
+			want:     []string{"10.0.0.1"},
+		},
+		{
+			name:          "IPv4 /31 skip broadcast",
+			cidr:          "10.0.0.0/31",
+			skipBroadcast: true,
+			want:          []string{"10.0.0.0"},
+		},
+		{
+			name:          "IPv4 /31 skip both",
+			cidr:          "10.0.0.0/31",
+			skipBase:      true,
+			skipBroadcast: true,
+			want:          nil,
+		},
+		{
+			name:     "IPv6 /127 skip base",
+			cidr:     "2001:db8::/127",
+			skipBase: true,
+			want:     []string{"2001:db8::1"},
+		},
+		{
+			name:          "IPv6 /127 skip broadcast",
+			cidr:          "2001:db8::/127",
+			skipBroadcast: true,
+			want:          []string{"2001:db8::"},
+		},
+		{
+			name:          "IPv6 /127 skip both",
+			cidr:          "2001:db8::/127",
+			skipBase:      true,
+			skipBroadcast: true,
+			want:          nil,
+		},
+		{
+			name:          "IPv6 /128 skip both",
+			cidr:          "2001:db8::1/128",
+			skipBase:      true,
+			skipBroadcast: true,
+			want:          []string{"2001:db8::1"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := runProcessSkipFlags(t, Options{
+				FileCidr:        []string{tt.cidr},
+				SkipBaseIP:      tt.skipBase,
+				SkipBroadcastIP: tt.skipBroadcast,
+			})
+			require.Equal(t, tt.want, got)
+
+			counted := runProcessSkipFlags(t, Options{
+				FileCidr:        []string{tt.cidr},
+				Count:           true,
+				SkipBaseIP:      tt.skipBase,
+				SkipBroadcastIP: tt.skipBroadcast,
+			})
+			require.Equal(t, []string{strconv.Itoa(len(tt.want))}, counted)
+		})
+	}
+}
