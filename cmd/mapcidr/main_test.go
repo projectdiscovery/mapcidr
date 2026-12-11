@@ -822,3 +822,83 @@ func BenchmarkCommonFuncLargeFilter(b *testing.B) {
 		commonFunc("2001:db8:101::/120", ch)
 	}
 }
+
+// -t4 and -t6 convert the printed addresses, so sorting and shuffling, which
+// print the same addresses as the expansion path, must convert them as well.
+func TestProcessSortAndShuffleConvertIPVersion(t *testing.T) {
+	tests := []struct {
+		name           string
+		cidrs          []string
+		options        Options
+		expectedOutput []string
+	}{
+		{
+			name:    "SortAscendingIPv4ToIPv6",
+			cidrs:   []string{"10.40.0.0/31"},
+			options: Options{SortAscending: true, ToIP6: true},
+			expectedOutput: []string{
+				"00:00:00:00:00:ffff:0a28:0000",
+				"00:00:00:00:00:ffff:0a28:0001",
+			},
+		},
+		{
+			name:    "SortDescendingIPv4ToIPv6",
+			cidrs:   []string{"10.40.0.0/31"},
+			options: Options{SortDescending: true, ToIP6: true},
+			expectedOutput: []string{
+				"00:00:00:00:00:ffff:0a28:0001",
+				"00:00:00:00:00:ffff:0a28:0000",
+			},
+		},
+		{
+			name:           "ShuffleIPv4ToIPv6",
+			cidrs:          []string{"10.40.0.9/32"},
+			options:        Options{Shuffle: true, ToIP6: true},
+			expectedOutput: []string{"00:00:00:00:00:ffff:0a28:0009"},
+		},
+		{
+			// a pure IPv6 address has no IPv4 form, so it is dropped here too
+			// instead of being echoed into IPv4 output
+			name:    "SortAscendingIPv6ToIPv4DropsUnmappable",
+			cidrs:   []string{"2c0f:fec9::/127"},
+			options: Options{SortAscending: true, ToIP4: true},
+		},
+		{
+			name:    "ShuffleIPv6ToIPv4DropsUnmappable",
+			cidrs:   []string{"2c0f:fec9::2/128"},
+			options: Options{Shuffle: true, ToIP4: true},
+		},
+	}
+	var wg sync.WaitGroup
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := options
+			t.Cleanup(func() { options = old })
+			options = &tt.options
+
+			chancidr := make(chan string)
+			outputchan := make(chan string)
+
+			wg.Add(1)
+			go process(&wg, chancidr, outputchan)
+
+			var outputlist []string
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for output := range outputchan {
+					outputlist = append(outputlist, output)
+				}
+			}()
+
+			for _, item := range tt.cidrs {
+				chancidr <- item
+			}
+			close(chancidr)
+			wg.Wait()
+
+			require.Equal(t, tt.expectedOutput, outputlist)
+		})
+	}
+}
