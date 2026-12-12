@@ -60,6 +60,39 @@ func TestIpEncodings(t *testing.T) {
 	require.Equal(t, []string{"127.0.256"}, res)
 }
 
+// resolveOverflowIP resolves an inet_aton style three-part address, where the
+// last part covers the last two octets of the address.
+func resolveOverflowIP(t *testing.T, addr string) string {
+	t.Helper()
+	var a, b, last int
+	if _, err := fmt.Sscanf(addr, "%d.%d.%d", &a, &b, &last); err != nil {
+		t.Fatalf("%q is not a three-part address: %s", addr, err)
+	}
+	return fmt.Sprintf("%d.%d.%d.%d", a, b, last>>8, last&0xff)
+}
+
+func TestOverflowIPFormat(t *testing.T) {
+	for _, tc := range []struct{ ip, want string }{
+		{"127.0.0.0", "127.0.0"},
+		{"127.0.1.0", "127.0.256"},
+		{"127.0.2.0", "127.0.512"},
+		{"10.5.7.0", "10.5.1792"},
+		{"172.16.9.0", "172.16.2304"},
+	} {
+		got := AlterIP(tc.ip, []string{"11"}, 0, false)
+		require.Equal(t, []string{tc.want}, got, tc.ip)
+	}
+	// The overflow form has to name the same host for every third octet.
+	for c := 0; c < 256; c++ {
+		ip := fmt.Sprintf("127.0.%d.0", c)
+		got := AlterIP(ip, []string{"11"}, 0, false)
+		require.Len(t, got, 1, ip)
+		require.Equal(t, ip, resolveOverflowIP(t, got[0]), ip)
+	}
+	// An address whose last octet is not zero has no overflow form.
+	require.Empty(t, AlterIP("127.0.1.5", []string{"11"}, 0, false))
+}
+
 func TestRangeToCIDRs(t *testing.T) {
 	tests := []struct {
 		name          string
