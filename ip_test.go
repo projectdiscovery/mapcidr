@@ -341,8 +341,7 @@ func TestFindMinCIDRIPv4(t *testing.T) {
 	}
 }
 
-// IPv6 addresses that differ in the first 64 bits need a prefix shorter than
-// /64. The result used to stop at /64 and left one of the addresses outside.
+// Addresses that differ in the first 64 bits need a prefix shorter than /64.
 func TestFindMinCIDRIPv6ShortPrefix(t *testing.T) {
 	for _, tc := range []struct {
 		first, last, want string
