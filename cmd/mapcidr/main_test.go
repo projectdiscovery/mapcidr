@@ -868,6 +868,17 @@ func TestProcessSortAndShuffleConvertIPVersion(t *testing.T) {
 			cidrs:   []string{"2c0f:fec9::2/128"},
 			options: Options{Shuffle: true, ToIP4: true},
 		},
+		{
+			name:           "ShuffleWithPortsIPv4ToIPv6",
+			cidrs:          []string{"10.40.0.9/32"},
+			options:        Options{Shuffle: true, ShufflePorts: "80", ToIP6: true},
+			expectedOutput: []string{"[00:00:00:00:00:ffff:0a28:0009]:80"},
+		},
+		{
+			name:    "ShuffleWithPortsIPv6ToIPv4DropsUnmappable",
+			cidrs:   []string{"2c0f:fec9::2/128"},
+			options: Options{Shuffle: true, ShufflePorts: "80", ToIP4: true},
+		},
 	}
 	var wg sync.WaitGroup
 

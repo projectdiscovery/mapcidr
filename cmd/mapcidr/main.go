@@ -419,28 +419,32 @@ func filterIPsFromFlagList(channel chan string, addr string, ipFlagList flagIPLi
 		sendToOutputChannel(addr, channel)
 	}
 }
-func sendToOutputChannel(ip string, channel chan string) {
+func convertIPVersion(ip string) (string, bool) {
 	ipnet := net.ParseIP(ip)
 	switch {
 	case options.ToIP4:
 		if ip4 := ipnet.To4(); ip4 != nil {
-			channel <- ip4.String()
-		} else {
-			gologger.Warning().Msgf("%s could not be mapped to IPv4\n", ip)
+			return ip4.String(), true
 		}
+		gologger.Warning().Msgf("%s could not be mapped to IPv4\n", ip)
 	case options.ToIP6:
 		if ip6 := ipnet.To16(); ip6 != nil {
 			// check if it's ip4-mapped-ip6
 			if ipnet.To4() != nil {
-				channel <- mapcidr.FmtIP4MappedIP6(ip6)
-			} else {
-				channel <- ip6.String()
+				return mapcidr.FmtIP4MappedIP6(ip6), true
 			}
-		} else {
-			gologger.Warning().Msgf("%s could not be mapped to IPv6\n", ip)
+			return ip6.String(), true
 		}
+		gologger.Warning().Msgf("%s could not be mapped to IPv6\n", ip)
 	default:
-		channel <- ip
+		return ip, true
+	}
+	return "", false
+}
+
+func sendToOutputChannel(ip string, channel chan string) {
+	if converted, ok := convertIPVersion(ip); ok {
+		channel <- converted
 	}
 }
 
@@ -726,6 +730,11 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		}
 		if len(ports) > 0 {
 			for ip := range mapcidr.ShuffleCidrsWithPortsAndSeed(skipCidrs, ports, time.Now().Unix()) {
+				converted, ok := convertIPVersion(ip.IP)
+				if !ok {
+					continue
+				}
+				ip.IP = converted
 				outputchan <- ip.String()
 			}
 		} else {
