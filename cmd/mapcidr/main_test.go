@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,6 +141,38 @@ func TestProcess(t *testing.T) {
 				FileCidr: []string{"2c0f:fec9::/126"},
 			},
 			expectedOutput: []string{"2c0f:fec9::", "2c0f:fec9::1", "2c0f:fec9::2", "2c0f:fec9::3"},
+		},
+		{
+			name:       "CIDRAggregationIPv4ToIPv6",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"10.40.0.0/30"},
+				Aggregate: true,
+				ToIP6:     true,
+			},
+			expectedOutput: []string{"00:00:00:00:00:ffff:0a28:0000/126"},
+		},
+		{
+			name:       "CIDRAggregationIPv6ToIPv4DropsUnmappable",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"2001:db8::/126"},
+				Aggregate: true,
+				ToIP4:     true,
+			},
+		},
+		{
+			name:       "CIDRAggregationApproxIPv4ToIPv6",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:        []string{"10.40.0.0/31", "10.40.0.2/31"},
+				AggregateApprox: true,
+				ToIP6:           true,
+			},
+			expectedOutput: []string{"00:00:00:00:00:ffff:0a28:0000/126"},
 		},
 		{
 			name:       "CIDRAggregationIPv4",
@@ -641,6 +674,45 @@ func TestToIPv4DropsUnconvertibleIPv6(t *testing.T) {
 		got = append(got, ip)
 	}
 	require.Equal(t, []string{"10.0.0.1"}, got)
+}
+
+func TestSendCIDRToOutputChannel(t *testing.T) {
+	parse := func(cidr string) *net.IPNet {
+		t.Helper()
+		_, network, err := net.ParseCIDR(cidr)
+		require.NoError(t, err)
+		return network
+	}
+
+	tests := []struct {
+		name    string
+		options Options
+		cidr    string
+		want    string
+	}{
+		{name: "IPv4ToIPv6", options: Options{ToIP6: true}, cidr: "10.40.0.0/30", want: "00:00:00:00:00:ffff:0a28:0000/126"},
+		{name: "IPv4MappedToIPv4", options: Options{ToIP4: true}, cidr: "::ffff:10.40.0.0/126", want: "10.40.0.0/30"},
+		{name: "IPv6ToIPv4Dropped", options: Options{ToIP4: true}, cidr: "2001:db8::/126"},
+		{name: "IPv6ToIPv6", options: Options{ToIP6: true}, cidr: "2001:db8::/126", want: "2001:db8::/126"},
+		{name: "Unchanged", cidr: "10.40.0.0/30", want: "10.40.0.0/30"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := options
+			t.Cleanup(func() { options = old })
+			options = &tt.options
+
+			ch := make(chan string, 1)
+			sendCIDRToOutputChannel(parse(tt.cidr), ch)
+			close(ch)
+			var got string
+			for item := range ch {
+				got = item
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 // A stdin line is a CIDR, IP or range, never the path of a file to read.
