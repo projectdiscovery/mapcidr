@@ -78,19 +78,21 @@ func TestOverflowIPFormat(t *testing.T) {
 		{"127.0.2.0", "127.0.512"},
 		{"10.5.7.0", "10.5.1792"},
 		{"172.16.9.0", "172.16.2304"},
+		{"127.0.1.5", "127.0.261"},
+		{"192.168.255.255", "192.168.65535"},
 	} {
 		got := AlterIP(tc.ip, []string{"11"}, 0, false)
 		require.Equal(t, []string{tc.want}, got, tc.ip)
 	}
-	// The overflow form has to name the same host for every third octet.
+	// The overflow form has to name the same host for every third and fourth octet.
 	for c := 0; c < 256; c++ {
-		ip := fmt.Sprintf("127.0.%d.0", c)
-		got := AlterIP(ip, []string{"11"}, 0, false)
-		require.Len(t, got, 1, ip)
-		require.Equal(t, ip, resolveOverflowIP(t, got[0]), ip)
+		for d := 0; d < 256; d++ {
+			ip := fmt.Sprintf("127.0.%d.%d", c, d)
+			got := AlterIP(ip, []string{"11"}, 0, false)
+			require.Len(t, got, 1, ip)
+			require.Equal(t, ip, resolveOverflowIP(t, got[0]), ip)
+		}
 	}
-	// An address whose last octet is not zero has no overflow form.
-	require.Empty(t, AlterIP("127.0.1.5", []string{"11"}, 0, false))
 }
 
 func TestRangeToCIDRs(t *testing.T) {
