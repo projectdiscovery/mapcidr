@@ -448,6 +448,39 @@ func sendToOutputChannel(ip string, channel chan string) {
 	}
 }
 
+// sendCIDRToOutputChannel applies -t4/-t6 to aggregated CIDRs the same way
+// sendToOutputChannel does for individual IPs. The prefix length is adjusted
+// when an IPv4 network is mapped into IPv6; pure IPv6 networks are dropped
+// under -t4, matching the expansion path.
+func sendCIDRToOutputChannel(network *net.IPNet, channel chan string) {
+	ones, bits := network.Mask.Size()
+	switch {
+	case options.ToIP4:
+		ip4 := network.IP.To4()
+		if ip4 == nil || bits < 32 || (bits == 128 && ones < 96) {
+			gologger.Warning().Msgf("%s could not be mapped to IPv4\n", network.String())
+			return
+		}
+		if bits == 32 {
+			channel <- (&net.IPNet{IP: ip4, Mask: network.Mask}).String()
+			return
+		}
+		channel <- fmt.Sprintf("%s/%d", ip4.String(), ones-96)
+	case options.ToIP6:
+		if network.IP.To4() == nil {
+			channel <- network.String()
+			return
+		}
+		prefix := ones
+		if bits == 32 {
+			prefix += 96
+		}
+		channel <- fmt.Sprintf("%s/%d", mapcidr.FmtIP4MappedIP6(network.IP.To16()), prefix)
+	default:
+		channel <- network.String()
+	}
+}
+
 // flagIPList holds the -mi/-fi entries. CIDRs stay as networks: expanding a
 // large one into addresses costs time and memory per input CIDR.
 type flagIPList struct {
@@ -749,10 +782,10 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	if options.Aggregate {
 		cCidrsIPV4, cCidrsIPV6 := mapcidr.CoalesceCIDRs(allCidrs)
 		for _, cidrIPV4 := range cCidrsIPV4 {
-			outputchan <- cidrIPV4.String()
+			sendCIDRToOutputChannel(cidrIPV4, outputchan)
 		}
 		for _, cidrIPV6 := range cCidrsIPV6 {
-			outputchan <- cidrIPV6.String()
+			sendCIDRToOutputChannel(cidrIPV6, outputchan)
 		}
 	}
 
@@ -779,7 +812,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			fatalf("%s\n", err)
 		}
 		for _, cidr := range ipnet {
-			outputchan <- cidr.String()
+			sendCIDRToOutputChannel(cidr, outputchan)
 		}
 	}
 
