@@ -1149,9 +1149,6 @@ func overflowLastOctect(ip net.IP) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if part3 != 0 {
-		return "", errors.New("can't convert to overflow ip")
-	}
 	// The third part covers the last two octets, so it holds part2*256+part3,
 	// the same way zeroOptimizedIP lets a shortened part fill the bytes it drops.
 	return fmt.Sprintf("%s.%s.%d", parts[0], parts[1], part2*256+part3), nil
