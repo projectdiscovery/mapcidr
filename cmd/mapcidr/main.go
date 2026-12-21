@@ -545,9 +545,11 @@ func cidrsToNetworks(cidrs []string) ([]*net.IPNet, error) {
 	return networks, nil
 }
 
-// filterNetworksFor returns the -fi networks of the same IP version as
-// network. RemoveCIDRs fails on a mix of IPv4 and IPv6, and a network of the
-// other version can never overlap network anyway.
+// filterNetworksFor returns the -fi networks that can apply to network: the
+// ones of the same IP version, plus any of the other version that still
+// overlaps it (an IPv4-mapped filter such as ::ffff:10.0.0.0/126 inside ::/64).
+// RemoveCIDRs fails on a mix of IPv4 and IPv6, so an overlapping one keeps that
+// error instead of being dropped without a word.
 func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
 	filterNetworks, err := cidrsToNetworks(options.FilterIP)
 	if err != nil {
@@ -555,8 +557,22 @@ func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
 	}
 	isIPv4 := network.IP.To4() != nil
 	return slices.DeleteFunc(filterNetworks, func(n *net.IPNet) bool {
-		return (n.IP.To4() != nil) != isIPv4
+		return (n.IP.To4() != nil) != isIPv4 && !networksOverlap(network, n)
 	}), nil
+}
+
+// networksOverlap reports whether a and b, both written in IPv6 form, share an
+// address. A network written as IPv4 (4-byte mask) never overlaps one written
+// as IPv6. net.IPNet.Contains can't be used here: it turns a mapped address
+// into IPv4 and then says no to any IPv6 network.
+func networksOverlap(a, b *net.IPNet) bool {
+	if len(a.Mask) != net.IPv6len || len(b.Mask) != net.IPv6len {
+		return false
+	}
+	onesA, _ := a.Mask.Size()
+	onesB, _ := b.Mask.Size()
+	mask := net.CIDRMask(min(onesA, onesB), 128)
+	return a.IP.To16().Mask(mask).Equal(b.IP.To16().Mask(mask))
 }
 
 func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {

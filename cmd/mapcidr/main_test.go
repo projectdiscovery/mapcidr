@@ -1004,3 +1004,30 @@ func TestProcessFilterIPWithBothIPVersions(t *testing.T) {
 	counted := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter, Count: true})
 	require.Equal(t, []string{"4"}, counted)
 }
+
+// An IPv4-mapped -fi entry that overlaps an IPv6 input is kept, so it still
+// reaches RemoveCIDRs (and its mixed-version error) instead of being dropped.
+//
+//nolint:paralleltest // filterNetworksFor reads the package-level options.
+func TestFilterNetworksForKeepsOverlappingMappedEntries(t *testing.T) {
+	old := options
+	t.Cleanup(func() { options = old })
+	options = &Options{FilterIP: goflags.StringSlice{"::ffff:10.0.0.0/126", "10.0.0.1", "192.168.0.0/16", "2001:db8::1"}}
+
+	names := func(network string) []string {
+		_, n, err := net.ParseCIDR(network)
+		require.NoError(t, err)
+		got, err := filterNetworksFor(n)
+		require.NoError(t, err)
+		var out []string
+		for _, f := range got {
+			out = append(out, f.String())
+		}
+		return out
+	}
+
+	require.Equal(t, []string{"10.0.0.0/30", "2001:db8::1/128"}, names("::/64"))
+	require.Equal(t, []string{"2001:db8::1/128"}, names("2001:db8::/32"))
+	require.Equal(t, []string{"2001:db8::1/128"}, names("0:0:0:1::/64"))
+	require.Equal(t, []string{"10.0.0.0/30", "10.0.0.1/32", "192.168.0.0/16"}, names("10.0.0.0/8"))
+}
