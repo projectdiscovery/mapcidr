@@ -985,3 +985,22 @@ func TestProcessSortAndShuffleConvertIPVersion(t *testing.T) {
 		})
 	}
 }
+
+// A -fi list can hold IPv4 and IPv6 entries at once. Each input network is
+// filtered by the entries of its own IP version, and the others are ignored.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessFilterIPWithBothIPVersions(t *testing.T) {
+	filter := goflags.StringSlice{"10.0.0.1", "2001:db8::1"}
+	inputs := []string{"10.0.0.0/30", "2001:db8::/127"}
+	want := []string{"10.0.0.0", "10.0.0.2", "10.0.0.3", "2001:db8::"}
+
+	streamed := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter})
+	require.ElementsMatch(t, want, streamed)
+
+	sorted := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter, SortAscending: true})
+	require.Equal(t, want, sorted)
+
+	counted := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter, Count: true})
+	require.Equal(t, []string{"4"}, counted)
+}

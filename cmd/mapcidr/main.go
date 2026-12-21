@@ -545,6 +545,20 @@ func cidrsToNetworks(cidrs []string) ([]*net.IPNet, error) {
 	return networks, nil
 }
 
+// filterNetworksFor returns the -fi networks of the same IP version as
+// network. RemoveCIDRs fails on a mix of IPv4 and IPv6, and a network of the
+// other version can never overlap network anyway.
+func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
+	filterNetworks, err := cidrsToNetworks(options.FilterIP)
+	if err != nil {
+		return nil, err
+	}
+	isIPv4 := network.IP.To4() != nil
+	return slices.DeleteFunc(filterNetworks, func(n *net.IPNet) bool {
+		return (n.IP.To4() != nil) != isIPv4
+	}), nil
+}
+
 func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	defer wg.Done()
 	var (
@@ -672,7 +686,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		}
 
 		if len(options.FilterIP) > 0 {
-			filterNetworks, err := cidrsToNetworks(options.FilterIP)
+			filterNetworks, err := filterNetworksFor(origNet)
 			if err != nil {
 				fatalf("%s\n", err)
 			}
@@ -681,7 +695,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				fatalf("%s\n", err)
 			}
 			if len(trimmedNetworks) > 0 {
-				filterNetworksCopy, err := cidrsToNetworks(options.FilterIP)
+				filterNetworksCopy, err := filterNetworksFor(origNet)
 				if err != nil {
 					fatalf("%s\n", err)
 				}
