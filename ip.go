@@ -122,11 +122,6 @@ func (s NetsByRange) Len() int {
 	return len(s)
 }
 
-// RemoveCIDRs removes the specified CIDRs from another set of CIDRs. If a CIDR
-// to remove is not contained within the CIDR, the CIDR to remove is ignored. A
-// slice of CIDRs is returned which contains the set of CIDRs provided minus
-// the set of CIDRs which  were removed. Both input slices may be modified by
-// calling this function.
 // normalizeIPv4Net converts a 16-byte IPv4-mapped IPv6 CIDR (bits == 128,
 // ones >= 96) to its canonical 4-byte IPv4 form so mask sizes and bit lengths
 // remain consistent across mixed representations.
@@ -146,6 +141,11 @@ func normalizeIPv4Net(n *net.IPNet) *net.IPNet {
 	return n
 }
 
+// RemoveCIDRs removes the specified CIDRs from another set of CIDRs. If a CIDR
+// to remove is not contained within the CIDR, the CIDR to remove is ignored. A
+// slice of CIDRs is returned which contains the set of CIDRs provided minus
+// the set of CIDRs which  were removed. Both input slices may be modified by
+// calling this function.
 func RemoveCIDRs(allowCIDRs, removeCIDRs []*net.IPNet) ([]*net.IPNet, error) {
 	for i, n := range allowCIDRs {
 		allowCIDRs[i] = normalizeIPv4Net(n)
