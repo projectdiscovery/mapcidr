@@ -1075,6 +1075,18 @@ func TestCountWithMappedFilterIP(t *testing.T) {
 		require.Equal(t, "3\n", stdout, filter)
 	}
 
+	for _, filter := range []string{"::ffff:10.0.0.1", "::ffff:10.0.0.1/128", "10.0.0.1"} {
+		for _, args := range []string{"-c -silent -fi ", "-silent -fi "} {
+			stdout, stderr, err := run(args+filter, "::ffff:10.0.0.0/126\n")
+			require.NoError(t, err, args+filter+": "+stderr)
+			if strings.HasPrefix(args, "-c") {
+				require.Equal(t, "3\n", stdout, filter)
+			} else {
+				require.ElementsMatch(t, []string{"10.0.0.0", "10.0.0.2", "10.0.0.3"}, strings.Fields(stdout), filter)
+			}
+		}
+	}
+
 	stdout, _, err := run("-c -silent -fi 10.0.0.1", "::/64\n")
 	require.NoError(t, err)
 	require.Equal(t, "18446744073709551616\n", stdout)

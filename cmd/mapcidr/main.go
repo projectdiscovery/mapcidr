@@ -726,7 +726,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			if err != nil {
 				fatalf("%s\n", err)
 			}
-			cidrsToProcess, err = mapcidr.RemoveCIDRs([]*net.IPNet{origNet}, filterNetworks)
+			// An IPv4-mapped input such as ::ffff:10.0.0.0/126 is IPv4 here, and
+			// its filters are in IPv4 form, so give RemoveCIDRs the IPv4 form too.
+			cidrsToProcess, err = mapcidr.RemoveCIDRs([]*net.IPNet{mappedToIPv4(origNet)}, filterNetworks)
 			if err != nil {
 				fatalf("%s\n", err)
 			}
@@ -735,7 +737,11 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				if err != nil {
 					fatalf("%s\n", err)
 				}
-				trimmedNetworks, err = mapcidr.RemoveCIDRs(trimmedNetworks, filterNetworksCopy)
+				allowNetworks := make([]*net.IPNet, 0, len(trimmedNetworks))
+				for _, n := range trimmedNetworks {
+					allowNetworks = append(allowNetworks, mappedToIPv4(n))
+				}
+				trimmedNetworks, err = mapcidr.RemoveCIDRs(allowNetworks, filterNetworksCopy)
 				if err != nil {
 					fatalf("%s\n", err)
 				}
