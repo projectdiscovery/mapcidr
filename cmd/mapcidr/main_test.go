@@ -985,3 +985,109 @@ func TestProcessSortAndShuffleConvertIPVersion(t *testing.T) {
 		})
 	}
 }
+
+// A -fi list can hold IPv4 and IPv6 entries at once. Each input network is
+// filtered by the entries of its own IP version, and the others are ignored.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessFilterIPWithBothIPVersions(t *testing.T) {
+	filter := goflags.StringSlice{"10.0.0.1", "2001:db8::1"}
+	inputs := []string{"10.0.0.0/30", "2001:db8::/127"}
+	want := []string{"10.0.0.0", "10.0.0.2", "10.0.0.3", "2001:db8::"}
+
+	streamed := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter})
+	require.ElementsMatch(t, want, streamed)
+
+	sorted := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter, SortAscending: true})
+	require.Equal(t, want, sorted)
+
+	counted := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter, Count: true})
+	require.Equal(t, []string{"4"}, counted)
+}
+
+// An IPv4-mapped -fi entry that overlaps an IPv6 input is kept, so it still
+// reaches RemoveCIDRs (and its mixed-version error) instead of being dropped.
+//
+//nolint:paralleltest // filterNetworksFor reads the package-level options.
+func TestFilterNetworksForKeepsOverlappingMappedEntries(t *testing.T) {
+	old := options
+	t.Cleanup(func() { options = old })
+	options = &Options{FilterIP: goflags.StringSlice{"::ffff:10.0.0.0/126", "10.0.0.1", "192.168.0.0/16", "2001:db8::1"}}
+
+	names := func(network string) []string {
+		_, n, err := net.ParseCIDR(network)
+		require.NoError(t, err)
+		got, err := filterNetworksFor(n)
+		require.NoError(t, err)
+		var out []string
+		for _, f := range got {
+			out = append(out, f.String())
+		}
+		return out
+	}
+
+	require.Equal(t, []string{"10.0.0.0/30", "2001:db8::1/128"}, names("::/64"))
+	require.Equal(t, []string{"2001:db8::1/128"}, names("2001:db8::/32"))
+	require.Equal(t, []string{"2001:db8::1/128"}, names("0:0:0:1::/64"))
+	require.Equal(t, []string{"10.0.0.0/30", "10.0.0.1/32", "192.168.0.0/16"}, names("10.0.0.0/8"))
+}
+
+// -c with an IPv4-mapped -fi entry: an overlapping one still stops with the
+// mixed-version error, and a bare mapped host is the same as its /128 form.
+func TestCountWithMappedFilterIP(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+
+		main()
+		os.Exit(0) // keep the test framework's "PASS" out of stdout
+	}
+
+	t.Parallel()
+
+	run := func(args, stdin string) (string, string, error) {
+		var stdout, stderr strings.Builder
+
+		self := "-test.run=^TestCountWithMappedFilterIP$"
+		cmd := exec.CommandContext(t.Context(), os.Args[0], self) //nolint:gosec // re-exec of the test binary
+		cmd.Dir = t.TempDir()
+
+		cmd.Env = append(os.Environ(), "MAPCIDR_TEST_MAIN_ARGS="+args)
+		cmd.Stdin = strings.NewReader(stdin)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+
+		return stdout.String(), stderr.String(), err
+	}
+
+	const mixErr = "cannot mix IP addresses of different IP protocol versions"
+
+	for _, filter := range []string{"::ffff:10.0.0.0/126", "::ffff:10.0.0.1", "::ffff:10.0.0.1/128"} {
+		stdout, stderr, err := run("-c -silent -fi "+filter, "::/64\n")
+		require.Error(t, err, filter)
+		require.Empty(t, stdout, filter)
+		require.Contains(t, stderr, mixErr, filter)
+	}
+
+	for _, filter := range []string{"::ffff:10.0.0.1", "::ffff:10.0.0.1/128", "10.0.0.1"} {
+		stdout, _, err := run("-c -silent -fi "+filter, "10.0.0.0/30\n")
+		require.NoError(t, err, filter)
+		require.Equal(t, "3\n", stdout, filter)
+	}
+
+	for _, filter := range []string{"::ffff:10.0.0.1", "::ffff:10.0.0.1/128", "10.0.0.1"} {
+		for _, args := range []string{"-c -silent -fi ", "-silent -fi "} {
+			stdout, stderr, err := run(args+filter, "::ffff:10.0.0.0/126\n")
+			require.NoError(t, err, args+filter+": "+stderr)
+			if strings.HasPrefix(args, "-c") {
+				require.Equal(t, "3\n", stdout, filter)
+			} else {
+				require.ElementsMatch(t, []string{"10.0.0.0", "10.0.0.2", "10.0.0.3"}, strings.Fields(stdout), filter)
+			}
+		}
+	}
+
+	stdout, _, err := run("-c -silent -fi 10.0.0.1", "::/64\n")
+	require.NoError(t, err)
+	require.Equal(t, "18446744073709551616\n", stdout)
+}
