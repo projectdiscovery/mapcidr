@@ -1031,3 +1031,51 @@ func TestFilterNetworksForKeepsOverlappingMappedEntries(t *testing.T) {
 	require.Equal(t, []string{"2001:db8::1/128"}, names("0:0:0:1::/64"))
 	require.Equal(t, []string{"10.0.0.0/30", "10.0.0.1/32", "192.168.0.0/16"}, names("10.0.0.0/8"))
 }
+
+// -c with an IPv4-mapped -fi entry: an overlapping one still stops with the
+// mixed-version error, and a bare mapped host is the same as its /128 form.
+func TestCountWithMappedFilterIP(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+
+		main()
+		os.Exit(0) // keep the test framework's "PASS" out of stdout
+	}
+
+	t.Parallel()
+
+	run := func(args, stdin string) (string, string, error) {
+		var stdout, stderr strings.Builder
+
+		self := "-test.run=^TestCountWithMappedFilterIP$"
+		cmd := exec.CommandContext(t.Context(), os.Args[0], self) //nolint:gosec // re-exec of the test binary
+		cmd.Dir = t.TempDir()
+
+		cmd.Env = append(os.Environ(), "MAPCIDR_TEST_MAIN_ARGS="+args)
+		cmd.Stdin = strings.NewReader(stdin)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+
+		return stdout.String(), stderr.String(), err
+	}
+
+	const mixErr = "cannot mix IP addresses of different IP protocol versions"
+
+	for _, filter := range []string{"::ffff:10.0.0.0/126", "::ffff:10.0.0.1", "::ffff:10.0.0.1/128"} {
+		stdout, stderr, err := run("-c -silent -fi "+filter, "::/64\n")
+		require.Error(t, err, filter)
+		require.Empty(t, stdout, filter)
+		require.Contains(t, stderr, mixErr, filter)
+	}
+
+	for _, filter := range []string{"::ffff:10.0.0.1", "::ffff:10.0.0.1/128", "10.0.0.1"} {
+		stdout, _, err := run("-c -silent -fi "+filter, "10.0.0.0/30\n")
+		require.NoError(t, err, filter)
+		require.Equal(t, "3\n", stdout, filter)
+	}
+
+	stdout, _, err := run("-c -silent -fi 10.0.0.1", "::/64\n")
+	require.NoError(t, err)
+	require.Equal(t, "18446744073709551616\n", stdout)
+}

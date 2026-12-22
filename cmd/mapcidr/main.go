@@ -525,9 +525,11 @@ func cidrsToNetworks(cidrs []string) ([]*net.IPNet, error) {
 	for _, cidr := range cidrs {
 		_, network, err := net.ParseCIDR(cidr)
 		if err != nil {
-			// try to parse as ip
+			// try to parse as ip. Pick the mask by how the address is written,
+			// so a bare ::ffff:10.0.0.1 is the same host as ::ffff:10.0.0.1/128
+			// and not ::/32.
 			if ip := net.ParseIP(cidr); ip != nil {
-				if ip.To4() != nil {
+				if !strings.Contains(cidr, ":") {
 					cidr += "/32"
 				} else {
 					cidr += "/128"
@@ -556,9 +558,27 @@ func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
 		return nil, err
 	}
 	isIPv4 := network.IP.To4() != nil
-	return slices.DeleteFunc(filterNetworks, func(n *net.IPNet) bool {
+	filterNetworks = slices.DeleteFunc(filterNetworks, func(n *net.IPNet) bool {
 		return (n.IP.To4() != nil) != isIPv4 && !networksOverlap(network, n)
-	}), nil
+	})
+	if isIPv4 {
+		for i, n := range filterNetworks {
+			filterNetworks[i] = mappedToIPv4(n)
+		}
+	}
+	return filterNetworks, nil
+}
+
+// mappedToIPv4 turns an IPv4-mapped network written in IPv6 form, such as
+// ::ffff:10.0.0.1/128, into its IPv4 form (10.0.0.1/32). RemoveCIDRs reads the
+// 128-bit mask against a 32-bit input and panics otherwise.
+func mappedToIPv4(n *net.IPNet) *net.IPNet {
+	ip4 := n.IP.To4()
+	ones, bits := n.Mask.Size()
+	if ip4 == nil || bits != 128 || ones < 96 {
+		return n
+	}
+	return &net.IPNet{IP: ip4, Mask: net.CIDRMask(ones-96, 32)}
 }
 
 // networksOverlap reports whether a and b, both written in IPv6 form, share an
