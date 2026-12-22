@@ -127,7 +127,32 @@ func (s NetsByRange) Len() int {
 // slice of CIDRs is returned which contains the set of CIDRs provided minus
 // the set of CIDRs which  were removed. Both input slices may be modified by
 // calling this function.
+// normalizeIPv4Net converts a 16-byte IPv4-mapped IPv6 CIDR (bits == 128,
+// ones >= 96) to its canonical 4-byte IPv4 form so mask sizes and bit lengths
+// remain consistent across mixed representations.
+func normalizeIPv4Net(n *net.IPNet) *net.IPNet {
+	if n == nil {
+		return nil
+	}
+	if ip4 := n.IP.To4(); ip4 != nil {
+		ones, bits := n.Mask.Size()
+		if bits == ipv6BitLen && ones >= ipv6BitLen-ipv4BitLen {
+			return &net.IPNet{
+				IP:   ip4,
+				Mask: net.CIDRMask(ones-(ipv6BitLen-ipv4BitLen), ipv4BitLen),
+			}
+		}
+	}
+	return n
+}
+
 func RemoveCIDRs(allowCIDRs, removeCIDRs []*net.IPNet) ([]*net.IPNet, error) {
+	for i, n := range allowCIDRs {
+		allowCIDRs[i] = normalizeIPv4Net(n)
+	}
+	for i, n := range removeCIDRs {
+		removeCIDRs[i] = normalizeIPv4Net(n)
+	}
 	// Ensure that we iterate through the provided CIDRs in order of largest
 	// subnet first.
 	sort.Sort(NetsByMask(removeCIDRs))
@@ -140,7 +165,9 @@ PreLoop:
 			if i == j {
 				continue
 			}
-			if removeCIDR.Contains(removeCIDR2.IP) {
+			ones1, _ := removeCIDR.Mask.Size()
+			ones2, _ := removeCIDR2.Mask.Size()
+			if ones1 <= ones2 && removeCIDR.Contains(removeCIDR2.IP) {
 				removeCIDRs = append(removeCIDRs[:i], removeCIDRs[i+1:]...)
 				// Re-trigger loop since we have modified the slice we are iterating over.
 				goto PreLoop
@@ -183,6 +210,9 @@ PreLoop:
 }
 
 func removeCIDR(allowCIDR, removeCIDR *net.IPNet) ([]*net.IPNet, error) {
+	allowCIDR = normalizeIPv4Net(allowCIDR)
+	removeCIDR = normalizeIPv4Net(removeCIDR)
+
 	var allowIsIpv4, removeIsIpv4 bool
 	var allowBitLen int
 
@@ -206,7 +236,7 @@ func removeCIDR(allowCIDR, removeCIDR *net.IPNet) ([]*net.IPNet, error) {
 	removeSize, _ := removeCIDR.Mask.Size()
 
 	if allowSize > removeSize {
-		return nil, fmt.Errorf("allow CIDR prefix must be a superset of "+
+		return nil, fmt.Errorf("allow CIDR prefix must be a superset of " +
 			"remove CIDR prefix")
 	}
 
