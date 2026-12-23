@@ -673,6 +673,15 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 					fatalf("%s\n", err)
 				}
 
+				// Read the filters once, a pattern can have 65536 hosts and more
+				var filterNetworks []*net.IPNet
+				if len(options.FilterIP) > 0 && len(ips) > 0 {
+					filterNetworks, err = filterNetworksFor(&net.IPNet{IP: ips[0], Mask: net.CIDRMask(32, 32)})
+					if err != nil {
+						fatalf("%s\n", err)
+					}
+				}
+
 				for _, ip := range ips {
 					ipStr := ip.String()
 					if (options.SkipBaseIP && mapcidr.IsBaseIP(ipStr)) || (options.SkipBroadcastIP && mapcidr.IsBroadcastIP(ipStr)) {
@@ -680,13 +689,12 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 					}
 					ipCidr := ipStr + "/32"
 					if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
-						_, ipnet, _ := net.ParseCIDR(ipCidr)
-						kept, err := removeFilterIPs([]*net.IPNet{ipnet})
-						if err != nil {
-							fatalf("%s\n", err)
+						if slices.ContainsFunc(filterNetworks, func(n *net.IPNet) bool { return n.Contains(ip) }) {
+							continue
 						}
-						allCidrs = append(allCidrs, kept...)
-						skipCidrs = append(skipCidrs, kept...)
+						_, ipnet, _ := net.ParseCIDR(ipCidr)
+						allCidrs = append(allCidrs, ipnet)
+						skipCidrs = append(skipCidrs, ipnet)
 					} else {
 						commonFuncWithSkip(ipCidr, outputchan, nil)
 					}

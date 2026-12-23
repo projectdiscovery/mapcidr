@@ -1030,6 +1030,20 @@ func TestProcessFilterIPWithIPRanges(t *testing.T) {
 	}
 }
 
+// The filters are compared with each host of a pattern, not with each other.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessCountsLargePatternWithManyFilters(t *testing.T) {
+	filter := make([]string, 0, 500)
+	for i := range 250 {
+		filter = append(filter, fmt.Sprintf("10.0.%d.1", i), fmt.Sprintf("192.0.2.%d", i))
+	}
+	start := time.Now()
+	got := runProcessSkipFlags(t, Options{FileCidr: []string{"10.0.0-255.0-255"}, FilterIP: filter, Count: true})
+	require.Equal(t, []string{"65286"}, got)
+	require.Less(t, time.Since(start), 30*time.Second)
+}
+
 // An IPv4-mapped -fi entry that overlaps an IPv6 input is kept, so it still
 // reaches RemoveCIDRs (and its mixed-version error) instead of being dropped.
 //
