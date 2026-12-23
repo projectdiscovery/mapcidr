@@ -569,6 +569,28 @@ func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
 	return filterNetworks, nil
 }
 
+// removeFilterIPs returns networks without the addresses that -fi excludes.
+func removeFilterIPs(networks []*net.IPNet) ([]*net.IPNet, error) {
+	if len(options.FilterIP) == 0 {
+		return networks, nil
+	}
+	var remaining []*net.IPNet
+	for _, network := range networks {
+		filterNetworks, err := filterNetworksFor(network)
+		if err != nil {
+			return nil, err
+		}
+		// An IPv4-mapped input such as ::ffff:10.0.0.0/126 is IPv4 here, and
+		// its filters are in IPv4 form, so give RemoveCIDRs the IPv4 form too.
+		kept, err := mapcidr.RemoveCIDRs([]*net.IPNet{mappedToIPv4(network)}, filterNetworks)
+		if err != nil {
+			return nil, err
+		}
+		remaining = append(remaining, kept...)
+	}
+	return remaining, nil
+}
+
 // mappedToIPv4 turns an IPv4-mapped network written in IPv6 form, such as
 // ::ffff:10.0.0.1/128, into its IPv4 form (10.0.0.1/32). RemoveCIDRs reads the
 // 128-bit mask against a 32-bit input and panics otherwise.
@@ -659,8 +681,12 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 					ipCidr := ipStr + "/32"
 					if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
 						_, ipnet, _ := net.ParseCIDR(ipCidr)
-						allCidrs = append(allCidrs, ipnet)
-						skipCidrs = append(skipCidrs, ipnet)
+						kept, err := removeFilterIPs([]*net.IPNet{ipnet})
+						if err != nil {
+							fatalf("%s\n", err)
+						}
+						allCidrs = append(allCidrs, kept...)
+						skipCidrs = append(skipCidrs, kept...)
 					} else {
 						commonFuncWithSkip(ipCidr, outputchan, nil)
 					}
@@ -721,31 +747,13 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			}
 		}
 
-		if len(options.FilterIP) > 0 {
-			filterNetworks, err := filterNetworksFor(origNet)
-			if err != nil {
-				fatalf("%s\n", err)
-			}
-			// An IPv4-mapped input such as ::ffff:10.0.0.0/126 is IPv4 here, and
-			// its filters are in IPv4 form, so give RemoveCIDRs the IPv4 form too.
-			cidrsToProcess, err = mapcidr.RemoveCIDRs([]*net.IPNet{mappedToIPv4(origNet)}, filterNetworks)
-			if err != nil {
-				fatalf("%s\n", err)
-			}
-			if len(trimmedNetworks) > 0 {
-				filterNetworksCopy, err := filterNetworksFor(origNet)
-				if err != nil {
-					fatalf("%s\n", err)
-				}
-				allowNetworks := make([]*net.IPNet, 0, len(trimmedNetworks))
-				for _, n := range trimmedNetworks {
-					allowNetworks = append(allowNetworks, mappedToIPv4(n))
-				}
-				trimmedNetworks, err = mapcidr.RemoveCIDRs(allowNetworks, filterNetworksCopy)
-				if err != nil {
-					fatalf("%s\n", err)
-				}
-			}
+		cidrsToProcess, err = removeFilterIPs(cidrsToProcess)
+		if err != nil {
+			fatalf("%s\n", err)
+		}
+		trimmedNetworks, err = removeFilterIPs(trimmedNetworks)
+		if err != nil {
+			fatalf("%s\n", err)
 		}
 
 		// In case of coalesce/shuffle we need to know all the cidrs and aggregate them by calling the proper function
@@ -772,6 +780,14 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			fatalf("%s\n", err)
 		}
 		if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
+			cidrs, err = removeFilterIPs(cidrs)
+			if err != nil {
+				fatalf("%s\n", err)
+			}
+			filtered, err = removeFilterIPs(filtered)
+			if err != nil {
+				fatalf("%s\n", err)
+			}
 			allCidrs = append(allCidrs, cidrs...)
 			skipCidrs = append(skipCidrs, filtered...)
 		} else {
@@ -787,14 +803,22 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			fatalf("%s\n", err)
 		}
 		if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
-			allCidrs = append(allCidrs, cidrs...)
 			for _, c := range cidrs {
 				trimmed, err := trimCIDREndpoints(c, options.SkipBaseIP, options.SkipBroadcastIP)
 				if err != nil {
 					fatalf("%s\n", err)
 				}
+				trimmed, err = removeFilterIPs(trimmed)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
 				skipCidrs = append(skipCidrs, trimmed...)
 			}
+			cidrs, err = removeFilterIPs(cidrs)
+			if err != nil {
+				fatalf("%s\n", err)
+			}
+			allCidrs = append(allCidrs, cidrs...)
 		} else {
 			for _, cidr := range cidrs {
 				commonFunc(cidr.String(), outputchan)

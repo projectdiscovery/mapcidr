@@ -1005,6 +1005,31 @@ func TestProcessFilterIPWithBothIPVersions(t *testing.T) {
 	require.Equal(t, []string{"4"}, counted)
 }
 
+// -fi applies to an IP range the same way in every output mode, as it does to
+// the CIDR of the same addresses.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessFilterIPWithIPRanges(t *testing.T) {
+	filter := []string{"10.0.0.1", "10.0.0.4/31"}
+	want := []string{"10.0.0.0", "10.0.0.2", "10.0.0.3", "10.0.0.6", "10.0.0.7"}
+
+	for _, input := range []string{"10.0.0.0/29", "10.0.0.0-10.0.0.7", "10.0.0.0-7"} {
+		t.Run(input, func(t *testing.T) {
+			run := func(opts Options) []string {
+				opts.FileCidr = []string{input}
+				opts.FilterIP = filter
+				return runProcessSkipFlags(t, opts)
+			}
+
+			require.ElementsMatch(t, want, run(Options{}))
+			require.Equal(t, want, run(Options{SortAscending: true}))
+			require.ElementsMatch(t, want, run(Options{Shuffle: true}))
+			require.Equal(t, []string{"5"}, run(Options{Count: true}))
+			require.Equal(t, []string{"10.0.0.0/32", "10.0.0.2/31", "10.0.0.6/31"}, run(Options{Aggregate: true}))
+		})
+	}
+}
+
 // An IPv4-mapped -fi entry that overlaps an IPv6 input is kept, so it still
 // reaches RemoveCIDRs (and its mixed-version error) instead of being dropped.
 //
