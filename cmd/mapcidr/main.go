@@ -392,27 +392,11 @@ func filterIPsFromFlagList(channel chan string, addr string, ipFlagList flagIPLi
 		return
 	}
 	if options.MatchIP != nil {
-		matched := ipFlagList.inNetworks(addr)
-
-		for _, item := range ipFlagList.ips {
-			if strings.EqualFold(addr, item) {
-				matched = true
-				break
-			}
-		}
-
-		if matched {
+		if ipFlagList.contains(addr) {
 			sendToOutputChannel(addr, channel)
 		}
 	} else if options.FilterIP != nil {
-		var contains = ipFlagList.inNetworks(addr)
-
-		for _, item := range ipFlagList.ips {
-			if addr == item {
-				contains = true
-			}
-		}
-		if !contains {
+		if !ipFlagList.contains(addr) {
 			sendToOutputChannel(addr, channel)
 		}
 	} else {
@@ -484,7 +468,7 @@ func sendCIDRToOutputChannel(network *net.IPNet, channel chan string) {
 // flagIPList holds the -mi/-fi entries. CIDRs stay as networks: expanding a
 // large one into addresses costs time and memory per input CIDR.
 type flagIPList struct {
-	ips      []string
+	ips      []net.IP
 	networks []*net.IPNet
 }
 
@@ -492,12 +476,16 @@ func (l flagIPList) isEmpty() bool {
 	return len(l.ips) == 0 && len(l.networks) == 0
 }
 
-func (l flagIPList) inNetworks(ip string) bool {
-	if len(l.networks) == 0 {
-		return false
-	}
-
+// contains reports whether ip is one of the entries. Addresses are compared by
+// value, since an IPv6 entry can be written in more than one way.
+func (l flagIPList) contains(ip string) bool {
 	parsed := net.ParseIP(ip)
+
+	for _, item := range l.ips {
+		if item.Equal(parsed) {
+			return true
+		}
+	}
 
 	for _, network := range l.networks {
 		if network.Contains(parsed) {
@@ -514,7 +502,7 @@ func prepareIPsFromCidrFlagList(items []string) flagIPList {
 		if _, pCidr, err := net.ParseCIDR(item); err == nil && pCidr != nil {
 			flagIPs.networks = append(flagIPs.networks, pCidr)
 		} else {
-			flagIPs.ips = append(flagIPs.ips, item)
+			flagIPs.ips = append(flagIPs.ips, net.ParseIP(item))
 		}
 	}
 
