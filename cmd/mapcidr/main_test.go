@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1003,6 +1004,37 @@ func TestProcessFilterIPWithBothIPVersions(t *testing.T) {
 
 	counted := runProcessSkipFlags(t, Options{FileCidr: inputs, FilterIP: filter, Count: true})
 	require.Equal(t, []string{"4"}, counted)
+}
+
+func TestProcessFilterIPVersionOnRanges(t *testing.T) {
+	inputs := []string{"10.0.0.1-10.0.0.2", "10.0.1.1-2", "2001:db8::1-2001:db8::2"}
+	ipv4 := []string{"10.0.0.1", "10.0.0.2", "10.0.1.1", "10.0.1.2"}
+	ipv6 := []string{"2001:db8::1", "2001:db8::2"}
+
+	tests := []struct {
+		name    string
+		options Options
+		want    []string
+		count   string
+	}{
+		{name: "no filter", options: Options{}, want: append(slices.Clone(ipv4), ipv6...), count: "6"},
+		{name: "filter-ipv4", options: Options{FilterIP4: true}, want: ipv4, count: "4"},
+		{name: "filter-ipv6", options: Options{FilterIP6: true}, want: ipv6, count: "2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.options.FileCidr = inputs
+			require.ElementsMatch(t, tt.want, runProcessSkipFlags(t, tt.options))
+
+			sorted := tt.options
+			sorted.SortAscending = true
+			require.ElementsMatch(t, tt.want, runProcessSkipFlags(t, sorted))
+
+			counted := tt.options
+			counted.Count = true
+			require.Equal(t, []string{tt.count}, runProcessSkipFlags(t, counted))
+		})
+	}
 }
 
 // An IPv4-mapped -fi entry that overlaps an IPv6 input is kept, so it still
