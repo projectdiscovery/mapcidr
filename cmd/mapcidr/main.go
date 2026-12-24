@@ -591,6 +591,12 @@ func removeFilterIPs(networks []*net.IPNet) ([]*net.IPNet, error) {
 	return remaining, nil
 }
 
+// splitsOutput reports whether -r, -sbc or -sbh is set. commonFuncWithSkip
+// prints those without its per-address -fi check.
+func splitsOutput() bool {
+	return options.Range || options.Slices > 0 || options.HostCount > 0
+}
+
 // mappedToIPv4 turns an IPv4-mapped network written in IPv6 form, such as
 // ::ffff:10.0.0.1/128, into its IPv4 form (10.0.0.1/32). RemoveCIDRs reads the
 // 128-bit mask against a 32-bit input and panics otherwise.
@@ -696,6 +702,10 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 						allCidrs = append(allCidrs, ipnet)
 						skipCidrs = append(skipCidrs, ipnet)
 					} else {
+						// -r, -sbc and -sbh print before the per-address -fi check
+						if splitsOutput() && slices.ContainsFunc(filterNetworks, func(n *net.IPNet) bool { return n.Contains(ip) }) {
+							continue
+						}
 						commonFuncWithSkip(ipCidr, outputchan, nil)
 					}
 				}
@@ -799,6 +809,12 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			allCidrs = append(allCidrs, cidrs...)
 			skipCidrs = append(skipCidrs, filtered...)
 		} else {
+			if splitsOutput() {
+				filtered, err = removeFilterIPs(filtered)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
+			}
 			for _, cidr := range filtered {
 				commonFuncWithSkip(cidr.String(), outputchan, nil)
 			}
