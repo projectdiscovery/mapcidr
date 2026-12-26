@@ -1005,6 +1005,68 @@ func TestProcessFilterIPWithBothIPVersions(t *testing.T) {
 	require.Equal(t, []string{"4"}, counted)
 }
 
+// -fi applies to an IP range the same way in every output mode, as it does to
+// the CIDR of the same addresses.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessFilterIPWithIPRanges(t *testing.T) {
+	filter := []string{"10.0.0.1", "10.0.0.4/31"}
+	want := []string{"10.0.0.0", "10.0.0.2", "10.0.0.3", "10.0.0.6", "10.0.0.7"}
+
+	for _, input := range []string{"10.0.0.0/29", "10.0.0.0-10.0.0.7", "10.0.0.0-7"} {
+		t.Run(input, func(t *testing.T) {
+			run := func(opts Options) []string {
+				opts.FileCidr = []string{input}
+				opts.FilterIP = filter
+				return runProcessSkipFlags(t, opts)
+			}
+
+			require.ElementsMatch(t, want, run(Options{}))
+			require.Equal(t, want, run(Options{SortAscending: true}))
+			require.ElementsMatch(t, want, run(Options{Shuffle: true}))
+			require.Equal(t, []string{"5"}, run(Options{Count: true}))
+			require.Equal(t, []string{"10.0.0.0/32", "10.0.0.2/31", "10.0.0.6/31"}, run(Options{Aggregate: true}))
+		})
+	}
+}
+
+// -r and -sbh drop the -fi addresses of an IP range as they do for its CIDR.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessFilterIPWithIPRangesSplitOutput(t *testing.T) {
+	filter := []string{"10.0.0.1", "10.0.0.4/31"}
+	rangeWant := []string{"10.0.0.0-10.0.0.0", "10.0.0.2-10.0.0.3", "10.0.0.6-10.0.0.7"}
+	hostsWant := []string{"10.0.0.0/32", "10.0.0.2/31", "10.0.0.6/31"}
+
+	for _, input := range []string{"10.0.0.0/29", "10.0.0.0-10.0.0.7"} {
+		t.Run(input, func(t *testing.T) {
+			got := runProcessSkipFlags(t, Options{FileCidr: []string{input}, FilterIP: filter, Range: true})
+			require.ElementsMatch(t, rangeWant, got)
+			got = runProcessSkipFlags(t, Options{FileCidr: []string{input}, FilterIP: filter, HostCount: 2})
+			require.ElementsMatch(t, hostsWant, got)
+		})
+	}
+
+	got := runProcessSkipFlags(t, Options{FileCidr: []string{"10.0.0.0-7"}, FilterIP: filter, Range: true})
+	require.ElementsMatch(t, []string{
+		"10.0.0.0-10.0.0.0", "10.0.0.2-10.0.0.2", "10.0.0.3-10.0.0.3", "10.0.0.6-10.0.0.6", "10.0.0.7-10.0.0.7",
+	}, got)
+}
+
+// The filters are compared with each host of a pattern, not with each other.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessCountsLargePatternWithManyFilters(t *testing.T) {
+	filter := make([]string, 0, 500)
+	for i := range 250 {
+		filter = append(filter, fmt.Sprintf("10.0.%d.1", i), fmt.Sprintf("192.0.2.%d", i))
+	}
+	start := time.Now()
+	got := runProcessSkipFlags(t, Options{FileCidr: []string{"10.0.0-255.0-255"}, FilterIP: filter, Count: true})
+	require.Equal(t, []string{"65286"}, got)
+	require.Less(t, time.Since(start), 30*time.Second)
+}
+
 // An IPv4-mapped -fi entry that overlaps an IPv6 input is kept, so it still
 // reaches RemoveCIDRs (and its mixed-version error) instead of being dropped.
 //
