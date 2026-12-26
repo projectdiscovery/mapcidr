@@ -847,6 +847,13 @@ func TestCommonFuncMatchAndFilterIP(t *testing.T) {
 			[]string{ipv6Host1}},
 		{"MatchIPv4MappedCIDR", []string{"::ffff:10.0.0.0/126"}, nil, ipv4Net29,
 			[]string{ipv4Base, "10.0.0.1", "10.0.0.2", "10.0.0.3"}},
+		{"MatchUncompressedIPv6", []string{"2001:0db8:0:0:0:0:0:0001"}, nil, ipv6Net,
+			[]string{ipv6Host1}},
+		{"MatchUncompressedIPv6NoOverlap", []string{"2001:0db8:0:0:0:0:0:0004"}, nil, ipv6Net, nil},
+		{"MatchIPv4MappedIP", []string{"::ffff:10.0.0.1"}, nil, ipv4Net30,
+			[]string{"10.0.0.1"}},
+		{"FilterUncompressedIPv6", nil, []string{"2001:0db8:0:0:0:0:0:0001"}, ipv6Net,
+			[]string{ipv6Base, "2001:db8::2", "2001:db8::3"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

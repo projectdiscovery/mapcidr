@@ -513,6 +513,9 @@ func prepareIPsFromCidrFlagList(items []string) flagIPList {
 	for _, item := range items {
 		if _, pCidr, err := net.ParseCIDR(item); err == nil && pCidr != nil {
 			flagIPs.networks = append(flagIPs.networks, pCidr)
+		} else if ip := net.ParseIP(item); ip != nil {
+			// addresses are compared as strings, so use the notation of the output
+			flagIPs.ips = append(flagIPs.ips, ip.String())
 		} else {
 			flagIPs.ips = append(flagIPs.ips, item)
 		}
