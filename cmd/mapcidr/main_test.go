@@ -1118,3 +1118,18 @@ func TestProcessMatchIPInCollectedModes(t *testing.T) {
 	ranged := runProcessSkipFlags(t, Options{FileCidr: []string{"10.0.0.0-10.0.0.7"}, MatchIP: goflags.StringSlice{"::ffff:10.0.0.4/126"}, Count: true})
 	require.Equal(t, []string{"4"}, ranged)
 }
+
+// TestProcessMatchIPApproxAggregateFewMatches checks that -aa does not fail
+// when -mi leaves fewer than the two networks it needs to aggregate.
+func TestProcessMatchIPApproxAggregateFewMatches(t *testing.T) {
+	inputs := []string{"10.0.0.1", "10.0.0.2"}
+
+	one := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.1"}, AggregateApprox: true})
+	require.Equal(t, []string{"10.0.0.1/32"}, one)
+
+	none := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.9"}, AggregateApprox: true})
+	require.Empty(t, none)
+
+	both := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.0/30"}, AggregateApprox: true})
+	require.Equal(t, []string{"10.0.0.0/30"}, both)
+}

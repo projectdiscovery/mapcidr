@@ -913,12 +913,21 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	}
 
 	if options.AggregateApprox {
-		ipnet, err := mapcidr.AggregateApproxIPv4To24(allCidrs)
-		if err != nil {
-			fatalf("%s\n", err)
-		}
-		for _, cidr := range ipnet {
-			sendCIDRToOutputChannel(cidr, outputchan)
+		switch {
+		// -mi can leave fewer than the two networks that approximate
+		// aggregation needs: print nothing for no match, and a lone IPv4
+		// network as it is.
+		case len(options.MatchIP) > 0 && len(allCidrs) == 0:
+		case len(options.MatchIP) > 0 && len(allCidrs) == 1 && mapcidr.IsIPv4(allCidrs[0].IP):
+			sendCIDRToOutputChannel(allCidrs[0], outputchan)
+		default:
+			ipnet, err := mapcidr.AggregateApproxIPv4To24(allCidrs)
+			if err != nil {
+				fatalf("%s\n", err)
+			}
+			for _, cidr := range ipnet {
+				sendCIDRToOutputChannel(cidr, outputchan)
+			}
 		}
 	}
 
