@@ -569,6 +569,44 @@ func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
 	return filterNetworks, nil
 }
 
+// matchNetworksForCollect returns the -mi entries as networks, an
+// IPv4-mapped entry in its IPv4 form, merged so that no two of them overlap.
+func matchNetworksForCollect() ([]*net.IPNet, error) {
+	networks, err := cidrsToNetworks(options.MatchIP)
+	if err != nil {
+		return nil, err
+	}
+	for i, n := range networks {
+		networks[i] = mappedToIPv4(n)
+	}
+	ipv4, ipv6 := mapcidr.CoalesceCIDRs(networks)
+	return append(ipv4, ipv6...), nil
+}
+
+// keepMatchedNetworks returns the part of each network that one of the match
+// networks covers: the network itself when a match network contains it, or
+// the match network when it lies inside the network.
+func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
+	var kept []*net.IPNet
+	for _, n := range networks {
+		n = mappedToIPv4(n)
+		nOnes, nBits := n.Mask.Size()
+		for _, m := range match {
+			mOnes, mBits := m.Mask.Size()
+			if nBits != mBits {
+				continue
+			}
+			switch {
+			case mOnes <= nOnes && m.Contains(n.IP):
+				kept = append(kept, n)
+			case nOnes < mOnes && n.Contains(m.IP):
+				kept = append(kept, m)
+			}
+		}
+	}
+	return kept
+}
+
 // mappedToIPv4 turns an IPv4-mapped network written in IPv6 form, such as
 // ::ffff:10.0.0.1/128, into its IPv4 form (10.0.0.1/32). RemoveCIDRs reads the
 // 128-bit mask against a 32-bit input and panics otherwise.
@@ -800,6 +838,18 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				commonFunc(cidr.String(), outputchan)
 			}
 		}
+	}
+
+	// -mi is applied per address when the output is streamed. The modes
+	// that collect every network first keep only the part of each network
+	// that a -mi entry covers.
+	if len(options.MatchIP) > 0 {
+		matchNetworks, err := matchNetworksForCollect()
+		if err != nil {
+			fatalf("%s\n", err)
+		}
+		allCidrs = keepMatchedNetworks(allCidrs, matchNetworks)
+		skipCidrs = keepMatchedNetworks(skipCidrs, matchNetworks)
 	}
 
 	// Shuffle perform the aggregation
