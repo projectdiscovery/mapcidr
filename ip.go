@@ -653,9 +653,6 @@ func FindMinCIDR(ipNets []*net.IPNet) (*net.IPNet, error) {
 		break
 	}
 
-	// Adjust the prefix length to get the next power of 2
-	prefixLen = (len(minIP) * 8) - bits.Len(uint((1<<uint(len(minIP)*8-prefixLen))-1))
-
 	// Create the CIDR
 	mask := net.CIDRMask(prefixLen, len(minIP)*8)
 	finalIPnet := &net.IPNet{
