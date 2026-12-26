@@ -611,6 +611,15 @@ func networksOverlap(a, b *net.IPNet) bool {
 	return a.IP.To16().Mask(mask).Equal(b.IP.To16().Mask(mask))
 }
 
+// isWrongIPVersion reports whether -f4 or -f6 excludes the network. Without
+// either flag nothing is excluded.
+func isWrongIPVersion(network *net.IPNet) bool {
+	_, bits := network.Mask.Size()
+	isCidr4 := bits == mapcidr.DefaultMaskSize4
+	isCidr6 := bits > mapcidr.DefaultMaskSize4
+	return (options.FilterIP4 && isCidr6) || (options.FilterIP6 && isCidr4)
+}
+
 func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	defer wg.Done()
 	var (
@@ -665,6 +674,10 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				ips, err := mapcidr.ExpandIPPattern(cidr)
 				if err != nil {
 					fatalf("%s\n", err)
+				}
+				// a multi-octet range is always IPv4
+				if options.FilterIP6 {
+					continue
 				}
 
 				// Read the filters once, a pattern can have 65536 hosts and more
@@ -724,12 +737,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			fatalf("%s\n", err)
 		}
 
-		// filters ip4|ip6, by default do not filter
-		_, bits := origNet.Mask.Size()
-		isCidr4 := bits == mapcidr.DefaultMaskSize4
-		isCidr6 := bits > mapcidr.DefaultMaskSize4
-		isWrongIpType := (options.FilterIP4 && isCidr6) || (options.FilterIP6 && isCidr4)
-		if isWrongIpType {
+		if isWrongIPVersion(origNet) {
 			continue
 		}
 
@@ -781,6 +789,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		if err != nil {
 			fatalf("%s\n", err)
 		}
+		cidrs = slices.DeleteFunc(cidrs, isWrongIPVersion)
 		filtered, err := filterIPRangeSkip(ipRange[0], ipRange[1], cidrs, options.SkipBaseIP, options.SkipBroadcastIP)
 		if err != nil {
 			fatalf("%s\n", err)
@@ -814,6 +823,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		if err != nil {
 			fatalf("%s\n", err)
 		}
+		cidrs = slices.DeleteFunc(cidrs, isWrongIPVersion)
 		if options.Aggregate || options.Shuffle || hasSort || options.AggregateApprox || options.Count {
 			for _, c := range cidrs {
 				trimmed, err := trimCIDREndpoints(c, options.SkipBaseIP, options.SkipBroadcastIP)
