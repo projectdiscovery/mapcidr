@@ -133,6 +133,8 @@ func TestWriteOutputIPFormats(t *testing.T) {
 		{"IPv4Port", "10.0.0.1:80", []string{"1", "5", "9"}, "10.0.0.1:80\n167772161:80\n%31%30%2E%30%2E%30%2E%31:80\n"},
 		{"IPv6Port", "[2001:db8::1]:80", []string{"1"}, "[2001:db8::1]:80\n"},
 		{"IPv4PortToIPv6", "10.0.0.1:80", []string{"8"}, "[::ffff:0a00:0001]:80\n"},
+		{"IPv6PortURLEncoded", "[::1]:80", []string{"9"}, "[%3A%3A%31]:80\n"},
+		{"IPv6PortDecimal", "[::1]:80", []string{"5"}, "[1]:80\n"},
 		{"IPv6PortSeveralFormats", "[2001:db8::1]:80", []string{"2", "8"}, "[2001:db8::1]:80\n[2001:db8::1]:80\n"},
 		{"IPv4CIDR", "10.0.0.0/30", []string{"1", "5"}, "10.0.0.0/30\n"},
 		{"IPv6CIDR", "2001:db8::/126", []string{"5"}, "2001:db8::/126\n"},

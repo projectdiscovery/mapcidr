@@ -1218,6 +1218,12 @@ func applyIPFormats(item string) []string {
 	if host, port, err := net.SplitHostPort(item); err == nil {
 		altered := alter(host, options.IPFormats)
 		for i, ip := range altered {
+			if strings.Contains(host, ":") {
+				// keep the brackets of an IPv6 host, even when its
+				// formatted form (URL encoded, decimal) has no colon
+				altered[i] = "[" + ip + "]:" + port
+				continue
+			}
 			altered[i] = net.JoinHostPort(ip, port)
 		}
 		return altered
