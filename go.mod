@@ -8,9 +8,9 @@ require (
 	github.com/projectdiscovery/asnmap v1.2.0
 	github.com/projectdiscovery/blackrock v0.0.4
 	github.com/projectdiscovery/goflags v0.2.5
-	github.com/projectdiscovery/gologger v1.1.79
-	github.com/projectdiscovery/ipranger v0.0.77
-	github.com/projectdiscovery/utils v0.12.1
+	github.com/projectdiscovery/gologger v1.1.80
+	github.com/projectdiscovery/ipranger v0.0.78
+	github.com/projectdiscovery/utils v0.12.2
 	github.com/stretchr/testify v1.12.1
 )
 
@@ -59,13 +59,13 @@ require (
 	github.com/muesli/reflow v0.3.0 // indirect
 	github.com/muesli/termenv v0.15.3-0.20240618155329-98d742f6907a // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
-	github.com/projectdiscovery/fastdialer v0.6.7 // indirect
+	github.com/projectdiscovery/fastdialer v0.6.8 // indirect
 	github.com/projectdiscovery/gcache v0.0.0-20241015120333-12546c6e3f4c // indirect
-	github.com/projectdiscovery/hmap v0.0.109 // indirect
+	github.com/projectdiscovery/hmap v0.0.110 // indirect
 	github.com/projectdiscovery/machineid v0.0.0-20250715113114-c77eb3567582 // indirect
-	github.com/projectdiscovery/networkpolicy v0.1.62 // indirect
-	github.com/projectdiscovery/retryabledns v1.1.0 // indirect
-	github.com/projectdiscovery/retryablehttp-go v1.3.39 // indirect
+	github.com/projectdiscovery/networkpolicy v0.1.63 // indirect
+	github.com/projectdiscovery/retryabledns v1.1.1 // indirect
+	github.com/projectdiscovery/retryablehttp-go v1.3.40 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/saintfish/chardet v0.0.0-20230101081208-5e3ef4b5456d // indirect
