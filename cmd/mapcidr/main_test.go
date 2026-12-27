@@ -1195,3 +1195,61 @@ func TestCountWithMappedFilterIP(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "18446744073709551616\n", stdout)
 }
+
+// -mi keeps the same addresses whether the output is streamed or collected
+// first by -c, -s, -sr, -si or -a.
+func TestProcessMatchIPInCollectedModes(t *testing.T) {
+	match := goflags.StringSlice{"10.0.0.0/31", "10.0.0.1", "2001:db8::2", "10.0.0.6/31"}
+	inputs := []string{"10.0.0.0/29", "2001:db8::/126", "192.168.0.0/30"}
+	want := []string{"10.0.0.0", "10.0.0.1", "10.0.0.6", "10.0.0.7", "2001:db8::2"}
+
+	streamed := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match})
+	require.ElementsMatch(t, want, streamed)
+
+	sorted := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, SortAscending: true})
+	require.Equal(t, want, sorted)
+
+	shuffled := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, Shuffle: true})
+	require.ElementsMatch(t, want, shuffled)
+
+	counted := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, Count: true})
+	require.Equal(t, []string{"5"}, counted)
+
+	aggregated := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, Aggregate: true})
+	require.Equal(t, []string{"10.0.0.0/31", "10.0.0.6/31", "2001:db8::2/128"}, aggregated)
+
+	// an IP range and a mapped -mi entry are matched as well
+	ranged := runProcessSkipFlags(t, Options{FileCidr: []string{"10.0.0.0-10.0.0.7"}, MatchIP: goflags.StringSlice{"::ffff:10.0.0.4/126"}, Count: true})
+	require.Equal(t, []string{"4"}, ranged)
+
+	reversed := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, SortDescending: true})
+	require.Equal(t, []string{"2001:db8::2", "10.0.0.7", "10.0.0.6", "10.0.0.1", "10.0.0.0"}, reversed)
+
+	withPorts := runProcessSkipFlags(t, Options{FileCidr: []string{"10.0.0.0/30"}, MatchIP: goflags.StringSlice{"10.0.0.0/31"}, Shuffle: true, ShufflePorts: "80"})
+	require.ElementsMatch(t, []string{"10.0.0.0:80", "10.0.0.1:80"}, withPorts)
+
+	// -mi entries outside the input leave nothing
+	noneCounted := runProcessSkipFlags(t, Options{FileCidr: []string{"192.168.0.0/30"}, MatchIP: goflags.StringSlice{"10.0.0.0/31"}, Count: true})
+	require.Equal(t, []string{"0"}, noneCounted)
+	noneSorted := runProcessSkipFlags(t, Options{FileCidr: []string{"192.168.0.0/30"}, MatchIP: goflags.StringSlice{"10.0.0.0/31"}, SortAscending: true})
+	require.Empty(t, noneSorted)
+
+	// the base address skipped from the input stays skipped
+	skipped := runProcessSkipFlags(t, Options{FileCidr: []string{"10.0.0.0/29"}, MatchIP: goflags.StringSlice{"10.0.0.0/31"}, SortAscending: true, SkipBaseIP: true})
+	require.Equal(t, []string{"10.0.0.1"}, skipped)
+}
+
+// TestProcessMatchIPApproxAggregateFewMatches checks that -aa does not fail
+// when -mi leaves fewer than the two networks it needs to aggregate.
+func TestProcessMatchIPApproxAggregateFewMatches(t *testing.T) {
+	inputs := []string{"10.0.0.1", "10.0.0.2"}
+
+	one := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.1"}, AggregateApprox: true})
+	require.Equal(t, []string{"10.0.0.1/32"}, one)
+
+	none := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.9"}, AggregateApprox: true})
+	require.Empty(t, none)
+
+	both := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.0/30"}, AggregateApprox: true})
+	require.Equal(t, []string{"10.0.0.0/30"}, both)
+}
