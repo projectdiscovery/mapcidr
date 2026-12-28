@@ -62,3 +62,33 @@ func TestTotalIPSInCidrsInheritsTheSaturation(t *testing.T) {
 		t.Errorf("TotalIPSInCidrs(two /30s) = %d, want 8", got)
 	}
 }
+
+// Two wide ranges must not wrap the total back to nothing: each count saturates,
+// and so does their sum.
+func TestTotalIPSInCidrsSaturatesAcrossRanges(t *testing.T) {
+	_, wide, err := net.ParseCIDR("2001:db8::/64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, single, err := net.ParseCIDR("2001:db9::/128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := TotalIPSInCidrs([]*net.IPNet{wide, single}); got != math.MaxUint64 {
+		t.Errorf("TotalIPSInCidrs(/64 + /128) = %d, want %d", got, uint64(math.MaxUint64))
+	}
+	_, alsoWide, err := net.ParseCIDR("2001:dba::/64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := TotalIPSInCidrs([]*net.IPNet{wide, alsoWide}); got != math.MaxUint64 {
+		t.Errorf("TotalIPSInCidrs(two /64s) = %d, want %d", got, uint64(math.MaxUint64))
+	}
+	_, a4, err := net.ParseCIDR("10.0.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := TotalIPSInCidrs([]*net.IPNet{a4, wide}); got != math.MaxUint64 {
+		t.Errorf("TotalIPSInCidrs(/24 + /64) = %d, want %d", got, uint64(math.MaxUint64))
+	}
+}
