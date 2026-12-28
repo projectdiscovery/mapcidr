@@ -2,6 +2,7 @@ package mapcidr
 
 import (
 	"math"
+	"math/big"
 	"net"
 	"testing"
 )
@@ -93,7 +94,12 @@ func TestPickIPIndexBeyondTheInt64CapStaysInItsSubnet(t *testing.T) {
 		if got == "" {
 			t.Fatalf("PickIP(/64 alone, %d) = empty, want an address inside the /64", index)
 		}
-		if want := PickSubnetIP(wide, index); got != want {
+		// Computed from the network base, not from PickSubnetIP: an offset bug
+		// in the code under test would move its own answer and take the oracle
+		// with it.
+		base := new(big.Int).SetBytes(wide.IP.To16())
+		want := net.IP(new(big.Int).Add(base, big.NewInt(index)).FillBytes(make([]byte, net.IPv6len))).String()
+		if got != want {
 			t.Errorf("PickIP(/64 alone, %d) = %q, want %q", index, got, want)
 		}
 		if !wide.Contains(net.ParseIP(got)) {
