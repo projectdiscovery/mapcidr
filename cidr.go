@@ -61,17 +61,22 @@ func AddressCount(cidr string) (uint64, error) {
 	return AddressCountIpnet(ipnet), nil
 }
 
-// AddressCountIpnet returns the number of IP addresses in an IPNet structure
+// AddressCountIpnet returns the number of IP addresses in an IPNet structure.
 //
-// NOTE(dwisiswant0): This function uses uint64 and will overflow for IPv6 CIDRs
-// larger than /64 (e.g., /63, /48). Functions like SplitIPNetIntoN were
-// modified to work based on available prefix bits rather than the total address
-// count to avoid this overflow issue w/o requiring big.Int calcs for splitting.
-// But, direct usage of this function or functions relying on it (like
-// AddressCount and TotalIPSInCidrs) will still produce incorrect results for
-// large IPv6 ranges: a range of 2^64 or more addresses counts as zero.
+// The count is a uint64, so a range of 2^64 addresses or more (an IPv6 prefix
+// of /64 or shorter, e.g. /63, /48, /0) cannot be represented. Such a range
+// returns math.MaxUint64 instead of wrapping to zero: a caller that sizes work
+// by this number then sees a count it can only under-run, never a count that
+// says the range holds no addresses.
+//
+// NOTE(dwisiswant0): Functions like SplitIPNetIntoN work from the available
+// prefix bits rather than this count, so they are unaffected. AddressCount and
+// TotalIPSInCidrs return this function's answer and inherit the saturation.
 func AddressCountIpnet(network *net.IPNet) uint64 {
 	prefixLen, bits := network.Mask.Size()
+	if prefixLen < 0 || bits-prefixLen >= 64 {
+		return math.MaxUint64
+	}
 	return 1 << (uint64(bits) - uint64(prefixLen))
 }
 
