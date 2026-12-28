@@ -117,6 +117,35 @@ func TestOutputDrainsChannelAfterWriteError(t *testing.T) {
 	}
 }
 
+func TestWriteOutputFormatsOnlyPlainIPs(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "out-*")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if cerr := f.Close(); cerr != nil {
+			t.Errorf("failed to close output file: %v", cerr)
+		}
+	})
+
+	options = &Options{IPFormats: []string{"5"}}
+	outputchan := make(chan string, 5)
+	for _, item := range []string{
+		"10.0.0.0/30",
+		"10.0.0.0-10.0.0.3",
+		"4",
+		"10.0.0.1:80",
+		"10.0.0.1",
+	} {
+		outputchan <- item
+	}
+	close(outputchan)
+
+	require.NoError(t, writeOutput(f, outputchan))
+
+	data, err := os.ReadFile(f.Name())
+	require.NoError(t, err)
+	require.Equal(t, "10.0.0.0/30\n10.0.0.0-10.0.0.3\n4\n10.0.0.1:80\n167772161\n", string(data))
+}
+
 func TestProcess(t *testing.T) {
 	tests := []struct {
 		name           string

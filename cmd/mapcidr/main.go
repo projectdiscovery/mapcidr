@@ -1252,7 +1252,7 @@ func writeOutput(f *os.File, outputchan chan string) error {
 			continue
 		}
 
-		if len(options.IPFormats) > 0 {
+		if len(options.IPFormats) > 0 && net.ParseIP(o) != nil {
 			if err := outputItems(f, mapcidr.AlterIP(o, options.IPFormats, options.ZeroPadNumberOfZeroes, options.ZeroPadPermute)...); err != nil {
 				firstErr = err
 			}
