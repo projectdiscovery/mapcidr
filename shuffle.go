@@ -75,8 +75,13 @@ func ShuffleCidrsWithPortsAndSeed(cidrs []*net.IPNet, ports []int, seed int64) c
 	return out
 }
 
-// PickIP takes an ip from a list of subnets
+// PickIP takes an ip from a list of subnets. An index outside the list returns
+// "", so a caller that miscalculates cannot be handed an address from a network
+// it never passed in.
 func PickIP(cidrs []*net.IPNet, index int64) string {
+	if index < 0 {
+		return ""
+	}
 	for _, target := range cidrs {
 		subnetIpsCount := shuffleCount(target)
 		if index < subnetIpsCount {
@@ -88,8 +93,13 @@ func PickIP(cidrs []*net.IPNet, index int64) string {
 	return ""
 }
 
-// PickSubnetIP takes an ip from a subnet
+// PickSubnetIP takes an ip from a subnet. An index outside the subnet returns
+// "", so a caller that miscalculates cannot be handed an address from the
+// neighbouring network.
 func PickSubnetIP(network *net.IPNet, index int64) string {
+	if network == nil || index < 0 || new(big.Int).SetInt64(index).Cmp(shuffleBigCount(network)) >= 0 {
+		return ""
+	}
 	if network.IP.To4() == nil {
 		ip := new(big.Int).SetBytes(network.IP.To16())
 		ip.Add(ip, big.NewInt(index))
@@ -143,8 +153,12 @@ func ValidateShuffleSize(cidrs []*net.IPNet, portsCount int) error {
 	return err
 }
 
-// PickPort takes a port from a list
+// PickPort takes a port from a list. An index outside the list returns -1: no
+// caller can use that as a port, and it beats a panic in the middle of a scan.
 func PickPort(ports []int, index int) int {
+	if index < 0 || index >= len(ports) {
+		return -1
+	}
 	return ports[index]
 }
 
