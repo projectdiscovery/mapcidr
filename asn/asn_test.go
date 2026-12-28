@@ -99,3 +99,12 @@ func isUnauthorizedError(err error) bool {
 	}
 	return stringsutil.ContainsAnyI(err.Error(), "unauthorized", "401", "get free api key to configure")
 }
+
+func TestGetCIDRsForASNNum_InvalidInputsRejected(t *testing.T) {
+	for _, input := range []string{"", "AS", "15133", "XX15133", "AS12a3", "AS4294967296"} {
+		t.Run(input, func(t *testing.T) {
+			_, err := GetCIDRsForASNNum(input)
+			require.ErrorContains(t, err, "invalid asn number")
+		})
+	}
+}

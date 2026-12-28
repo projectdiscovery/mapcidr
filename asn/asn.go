@@ -25,7 +25,7 @@ func init() {
 // accept the ASN number like 'AS15133' and returns the CIDRs for that ASN
 func GetCIDRsForASNNum(value string) ([]*net.IPNet, error) {
 	var cidrs []*net.IPNet
-	if len(value) < 3 {
+	if !IsASN(value) {
 		return nil, fmt.Errorf("invalid asn number %s", value)
 	}
 	data, err := DefaultClient.GetData(value[2:])
@@ -57,7 +57,10 @@ func GetIPAddressesAsStream(value string) (chan string, error) {
 	go func() {
 		defer close(ret)
 		for _, cidr := range cidrs {
-			ips, _ := mapcidr.IPAddressesAsStream(cidr.String())
+			ips, err := mapcidr.IPAddressesAsStream(cidr.String())
+			if err != nil {
+				continue
+			}
 			for ip := range ips {
 				ret <- ip
 			}
