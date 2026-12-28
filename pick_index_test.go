@@ -1,6 +1,7 @@
 package mapcidr
 
 import (
+	"math"
 	"net"
 	"testing"
 )
@@ -71,5 +72,65 @@ func TestPickPortRejectsIndexOutsideTheList(t *testing.T) {
 	}
 	if got := PickPort(ports, 1); got != 443 {
 		t.Errorf("a valid index still reads its port: got %d", got)
+	}
+}
+
+// shuffleCount capped a wide subnet at MaxInt64, so an index at or past the cap
+// matched nothing, the loop subtracted the cap and the index walked on into the
+// next subnet: a /64 with the index MaxInt64 answered the first address of the
+// /24 that followed it, and answered "" when it was the only subnet.
+func TestPickIPIndexBeyondTheInt64CapStaysInItsSubnet(t *testing.T) {
+	_, wide, err := net.ParseCIDR("2001:db8::/64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, small, err := net.ParseCIDR("10.0.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, index := range []int64{math.MaxInt64, math.MaxInt64 - 1, math.MaxInt64 / 2} {
+		got := PickIP([]*net.IPNet{wide}, index)
+		if got == "" {
+			t.Fatalf("PickIP(/64 alone, %d) = empty, want an address inside the /64", index)
+		}
+		if want := PickSubnetIP(wide, index); got != want {
+			t.Errorf("PickIP(/64 alone, %d) = %q, want %q", index, got, want)
+		}
+		if !wide.Contains(net.ParseIP(got)) {
+			t.Errorf("PickIP(/64, %d) = %q, outside the subnet it was given", index, got)
+		}
+
+		got = PickIP([]*net.IPNet{wide, small}, index)
+		if !wide.Contains(net.ParseIP(got)) {
+			t.Errorf("PickIP([/64, /24], %d) = %q, want an address in the /64", index, got)
+		}
+	}
+}
+
+// PickSubnetIP added the index to the IP in the IPNet without masking it, so a
+// caller that kept its own address in the struct got an address outside the
+// network it named: 10.0.0.3/30 with index 3 answered 10.0.0.6, past the /30.
+func TestPickSubnetIPAddsToTheNetworkBase(t *testing.T) {
+	unmasked4 := &net.IPNet{IP: net.ParseIP("10.0.0.3").To4(), Mask: net.CIDRMask(30, 32)}
+	if got := PickSubnetIP(unmasked4, 3); got != "10.0.0.3" {
+		t.Errorf("PickSubnetIP(10.0.0.3/30, 3) = %q, want 10.0.0.3", got)
+	}
+	if got := PickSubnetIP(unmasked4, 0); got != "10.0.0.0" {
+		t.Errorf("PickSubnetIP(10.0.0.3/30, 0) = %q, want 10.0.0.0", got)
+	}
+
+	unmasked6 := &net.IPNet{IP: net.ParseIP("2001:db8::5"), Mask: net.CIDRMask(126, 128)}
+	if got := PickSubnetIP(unmasked6, 0); got != "2001:db8::4" {
+		t.Errorf("PickSubnetIP(2001:db8::5/126, 0) = %q, want the network base 2001:db8::4", got)
+	}
+	if got := PickSubnetIP(unmasked6, 3); got != "2001:db8::7" {
+		t.Errorf("PickSubnetIP(2001:db8::5/126, 3) = %q, want 2001:db8::7", got)
+	}
+
+	// A missing mask has no base to fall back on, so the address the caller gave
+	// is the only thing left to count from.
+	noMask := &net.IPNet{IP: net.ParseIP("10.0.0.3").To4()}
+	if got := PickSubnetIP(noMask, 0); got != "10.0.0.3" {
+		t.Errorf("PickSubnetIP(10.0.0.3, nil mask) = %q, want 10.0.0.3", got)
 	}
 }
