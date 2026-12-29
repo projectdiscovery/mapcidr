@@ -1253,3 +1253,76 @@ func TestProcessMatchIPApproxAggregateFewMatches(t *testing.T) {
 	both := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.0/30"}, AggregateApprox: true})
 	require.Equal(t, []string{"10.0.0.0/30"}, both)
 }
+
+// A -sbc request a prefix cannot meet is reported instead of being met with a
+// single subnet and no word. The output itself is unchanged.
+func TestSliceShortfall(t *testing.T) {
+	tests := []struct {
+		name         string
+		cidr         string
+		requested    int
+		produced     int
+		wantEmpty    bool
+		wantContains []string
+	}{
+		{name: "a /28 cannot give 20 slices", cidr: "10.0.0.0/28", requested: 20, produced: 1, wantContains: []string{"10.0.0.0/28", "16 addresses", "20 slices", "1 subnet"}},
+		{name: "a /32 cannot give 2 slices", cidr: "10.0.0.1/32", requested: 2, produced: 1, wantContains: []string{"1 addresses", "2 slices"}},
+		{name: "a met request says nothing", cidr: "10.0.0.0/24", requested: 4, produced: 4, wantEmpty: true},
+		{name: "one slice was asked for", cidr: "10.0.0.0/24", requested: 1, produced: 1, wantEmpty: true},
+		{name: "no slices were asked for", cidr: "10.0.0.0/24", requested: 0, produced: 1, wantEmpty: true},
+		{name: "an unparsable prefix says nothing", cidr: "not-a-cidr", requested: 4, produced: 1, wantEmpty: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := sliceShortfall(tt.cidr, tt.requested, tt.produced)
+			if tt.wantEmpty {
+				require.Empty(t, got)
+				return
+			}
+			require.NotEmpty(t, got)
+			for _, want := range tt.wantContains {
+				require.Contains(t, got, want)
+			}
+		})
+	}
+}
+
+// The shortfall notice reaches stderr through the real CLI path, and stdout
+// stays the subnets alone. Testing sliceShortfall by itself would keep passing
+// if the notice stopped being printed or moved to stdout.
+func TestSliceShortfallIsReportedOnStderr(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+		main()
+		os.Exit(0) // keep the test framework's "PASS" out of stdout
+	}
+
+	run := func(args string) (string, string) {
+		var stdout, stderr strings.Builder
+
+		self := "-test.run=^TestSliceShortfallIsReportedOnStderr$"
+		cmd := exec.CommandContext(t.Context(), os.Args[0], self) //nolint:gosec // re-exec of the test binary
+		cmd.Env = append(os.Environ(), "MAPCIDR_TEST_MAIN_ARGS="+args)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		require.NoError(t, cmd.Run(), "stderr: %s", stderr.String())
+
+		return stdout.String(), stderr.String()
+	}
+
+	// a request the prefix cannot meet: the single subnet on stdout, one notice on stderr
+	stdout, stderr := run("-duc -cidr 192.0.2.0/28 -sbc 20")
+	require.Equal(t, "192.0.2.0/28\n", stdout, "the output itself is unchanged")
+	require.Contains(t, stderr, "192.0.2.0/28 holds 16 addresses and cannot be divided into 20 slices: listing 1 subnet(s)")
+
+	// a request that is met: the four subnets, and no notice
+	stdout, stderr = run("-duc -cidr 192.0.2.0/24 -sbc 4")
+	require.Equal(t, "192.0.2.0/26\n192.0.2.64/26\n192.0.2.128/26\n192.0.2.192/26\n", stdout)
+	require.NotContains(t, stderr, "cannot be divided")
+
+	// a host count larger than the prefix is the answer, not a shortfall
+	stdout, stderr = run("-duc -cidr 192.0.2.0/28 -sbh 100")
+	require.Equal(t, "192.0.2.0/28\n", stdout)
+	require.NotContains(t, stderr, "cannot be divided")
+}

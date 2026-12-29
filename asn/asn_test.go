@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	asnmap "github.com/projectdiscovery/asnmap/libs"
 	sliceutil "github.com/projectdiscovery/utils/slice"
 	stringsutil "github.com/projectdiscovery/utils/strings"
 	"github.com/stretchr/testify/require"
@@ -107,4 +108,30 @@ func TestGetCIDRsForASNNum_InvalidInputsRejected(t *testing.T) {
 			require.ErrorContains(t, err, "invalid asn number")
 		})
 	}
+}
+
+// An ASN answer with no IPv4 range used to become an empty list and no error,
+// so the caller printed nothing and exited 0: an ASN announcing only IPv6 looked
+// like an ASN announcing nothing.
+func TestCIDRsFromDataIPv6Only(t *testing.T) {
+	ipv6Only := []*asnmap.Response{{FirstIp: "2001:db8::", LastIp: "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", ASN: 64500}}
+
+	got, err := cidrsFromData("AS64500", ipv6Only)
+	require.Error(t, err)
+	require.Nil(t, got)
+	require.ErrorContains(t, err, "AS64500")
+	require.ErrorContains(t, err, "IPv6 range(s) and no IPv4 range")
+}
+
+// An answer with both families keeps its IPv4 ranges, as this path always did.
+func TestCIDRsFromDataMixedFamilies(t *testing.T) {
+	mixed := []*asnmap.Response{
+		{FirstIp: "192.0.2.0", LastIp: "192.0.2.255", ASN: 64501},
+		{FirstIp: "2001:db8::", LastIp: "2001:db8::ffff", ASN: 64501},
+	}
+
+	got, err := cidrsFromData("AS64501", mixed)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "192.0.2.0/24", got[0].String())
 }
