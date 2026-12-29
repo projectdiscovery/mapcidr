@@ -1253,7 +1253,17 @@ func writeOutput(f *os.File, outputchan chan string) error {
 		}
 
 		if len(options.IPFormats) > 0 {
-			if err := outputItems(f, mapcidr.AlterIP(o, options.IPFormats, options.ZeroPadNumberOfZeroes, options.ZeroPadPermute)...); err != nil {
+			// A line that is not an address - a CIDR, a range, a count, an
+			// ip:port pair - has no notation, so it is printed as it came
+			// instead of as the "<nil>" a nil address formats to.
+			altered := mapcidr.AlterIP(o, options.IPFormats, options.ZeroPadNumberOfZeroes, options.ZeroPadPermute)
+			if len(altered) == 0 && net.ParseIP(o) == nil {
+				// not an address, so it has no notation: print it as it came.
+				// An address that yields nothing did so because the format does
+				// not apply to it, and that is a suppression, not a pass-through.
+				altered = []string{o}
+			}
+			if err := outputItems(f, altered...); err != nil {
 				firstErr = err
 			}
 		} else if err := outputItems(f, o); err != nil {

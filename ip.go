@@ -1055,11 +1055,19 @@ func IncrementalPad(ip net.IP, padding int) []string {
 	return out
 }
 
+// AlterIP returns the requested notations of one address. A value that is not an
+// address - a CIDR, a range, a count, an ip:port pair - has no notation, so it
+// yields nothing: net.ParseIP returns nil for those and formatting a nil address
+// produces the string "<nil>", which is not an answer.
 func AlterIP(ip string, formats []string, zeroPadN int, zeroPadPermutation bool) []string {
 	var alteredIPs []string
 
+	standardIP := net.ParseIP(ip)
+	if standardIP == nil {
+		return nil
+	}
+
 	for _, format := range formats {
-		standardIP := net.ParseIP(ip)
 		// formats 3, 4, 7 and 10 are built from the four IPv4 octets
 		if (format == "3" || format == "4" || format == "7" || format == "10") && standardIP.To4() == nil {
 			continue
