@@ -557,10 +557,11 @@ func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
 	return filterNetworks, nil
 }
 
-// matchNetworksForCollect returns the -mi entries as networks, an
-// IPv4-mapped entry in its IPv4 form, merged so that no two of them overlap.
-// It also returns the keys of the merged IPv4 networks that hold an entry
-// written in its IPv4-mapped form: only those are compared with IPv6 inputs.
+// matchNetworksForCollect returns the -mi entries as networks, an IPv4-mapped
+// entry in its IPv4 form, merged so that no two of them overlap. It also
+// returns the keys of the merged mapped-written IPv4 networks: only those are
+// compared with IPv6 inputs. A mapped-written entry covered by a wider plain
+// one stays in the list, so an IPv6 input can still match it.
 func matchNetworksForCollect() ([]*net.IPNet, map[string]struct{}, error) {
 	networks, err := cidrsToNetworks(options.MatchIP)
 	if err != nil {
@@ -574,13 +575,17 @@ func matchNetworksForCollect() ([]*net.IPNet, map[string]struct{}, error) {
 		}
 	}
 	ipv4, ipv6 := mapcidr.CoalesceCIDRs(networks)
-	mapped := make(map[string]struct{})
+	writtenIPv4, _ := mapcidr.CoalesceCIDRs(written)
+	mapped := make(map[string]struct{}, len(writtenIPv4))
+	allKeys := make(map[string]struct{}, len(ipv4))
 	for _, m := range ipv4 {
-		for _, w := range written {
-			if m.Contains(w.IP) {
-				mapped[networkKey(m)] = struct{}{}
-				break
-			}
+		allKeys[networkKey(m)] = struct{}{}
+	}
+	for _, m := range writtenIPv4 {
+		key := networkKey(m)
+		mapped[key] = struct{}{}
+		if _, ok := allKeys[key]; !ok {
+			ipv4 = append(ipv4, m)
 		}
 	}
 	return append(ipv4, ipv6...), mapped, nil

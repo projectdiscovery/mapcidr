@@ -1463,6 +1463,26 @@ func TestProcessMatchIPKeepsFamiliesApartInCollectedModes(t *testing.T) {
 	}
 }
 
+// A mapped-written -mi entry still matches an IPv6 input when a plain wider
+// IPv4 entry is in the list too: plain 0.0.0.0/0 does not replace it, only the
+// mapped-written entry matches.
+func TestProcessMatchIPKeepsPlainWiderMatchApartFromMappedEntry(t *testing.T) {
+	match := goflags.StringSlice{"0.0.0.0/0", "::ffff:10.0.0.0/120"}
+	base := Options{FileCidr: []string{"::/64"}, MatchIP: match}
+
+	ranged := base
+	ranged.Range = true
+	require.Equal(t, []string{"10.0.0.0-10.0.0.255"}, runProcessSkipFlags(t, ranged), "-r")
+
+	sliced := base
+	sliced.Slices = 2
+	require.Equal(t, []string{"10.0.0.0/25", "10.0.0.128/25"}, runProcessSkipFlags(t, sliced), "-sbc")
+
+	hosts := base
+	hosts.HostCount = 128
+	require.Equal(t, []string{"10.0.0.0/25", "10.0.0.128/25"}, runProcessSkipFlags(t, hosts), "-sbh")
+}
+
 // -r, -sbc and -sbh hold a plain IPv4 -mi entry and an IPv6 input apart, and
 // the other way round, as the streamed output does: 0.0.0.0/0 does not take the
 // place of ::/64, and ::/0 does not keep an IPv4 network, range or pattern.
