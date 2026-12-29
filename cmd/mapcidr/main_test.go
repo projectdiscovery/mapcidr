@@ -1430,3 +1430,35 @@ func TestProcessMatchIPApproxAggregateFewMatches(t *testing.T) {
 	both := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.0/30"}, AggregateApprox: true})
 	require.Equal(t, []string{"10.0.0.0/30"}, both)
 }
+
+// A -mi entry of one family does not match the other family when the run
+// collects its networks, the same answer the streamed output gives.
+func TestProcessMatchIPKeepsFamiliesApartInCollectedModes(t *testing.T) {
+	inputs := []string{"10.0.0.0/30", "2001:db8::/126"}
+	ipv6 := []string{"2001:db8::", "2001:db8::1", "2001:db8::2", "2001:db8::3"}
+	ipv4 := []string{"10.0.0.0", "10.0.0.1", "10.0.0.2", "10.0.0.3"}
+
+	for _, tc := range []struct {
+		match     string
+		want      []string
+		aggregate string
+	}{
+		{match: "::/0", want: ipv6, aggregate: "2001:db8::/126"},
+		{match: "0.0.0.0/0", want: ipv4, aggregate: "10.0.0.0/30"},
+	} {
+		t.Run(tc.match, func(t *testing.T) {
+			match := goflags.StringSlice{tc.match}
+			streamed := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match})
+			require.ElementsMatch(t, tc.want, streamed)
+
+			counted := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, Count: true})
+			require.Equal(t, []string{"4"}, counted)
+
+			sorted := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, SortAscending: true})
+			require.Equal(t, tc.want, sorted)
+
+			aggregated := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, Aggregate: true})
+			require.Equal(t, []string{tc.aggregate}, aggregated)
+		})
+	}
+}
