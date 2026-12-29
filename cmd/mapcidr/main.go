@@ -582,22 +582,22 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 		for _, m := range match {
 			mOnes, mBits := m.Mask.Size()
 			if nBits != mBits {
-				// An IPv4 match can lie inside a wider IPv6 input, such as
-				// ::ffff:10.0.0.0/120 inside ::fffe:0:0/95. The two are compared in
-				// IPv6 form: net.IPNet.Contains turns a mapped address into IPv4 and
-				// answers no to a 128-bit network.
-				if nBits != 128 || mBits != 32 {
+				// An IPv4 side and an IPv6 side can cover each other, such as
+				// ::ffff:10.0.0.0/120 inside ::fffe:0:0/95 or the other way round.
+				// Both are compared in IPv6 form: net.IPNet.Contains turns a mapped
+				// address into IPv4 and answers no to a 128-bit network.
+				nForm, mForm := ipv6Form(n), ipv6Form(m)
+				nFormOnes, _ := nForm.Mask.Size()
+				mFormOnes, _ := mForm.Mask.Size()
+				if !networksOverlap(nForm, mForm) {
 					continue
 				}
-				mapped := ipv4ToMappedIPv6(m)
-				if !networksOverlap(n, mapped) {
-					continue
-				}
-				if mOnes+96 <= nOnes {
+				if mFormOnes <= nFormOnes {
+					// the match covers the input, so the input is what it covers
 					kept = append(kept, n)
 					continue
 				}
-				kept = append(kept, mapped)
+				kept = append(kept, m)
 				continue
 			}
 			switch {
@@ -613,18 +613,27 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 
 // dropContainedNetworks removes a kept network when another kept network covers
 // it, so a match inside a wider match is printed once instead of once per match
-// entry that covers it.
+// entry that covers it. Every network is keyed in IPv6 form, which is what makes
+// an IPv4 one and a mapped IPv6 one comparable, and a network is covered when
+// one of its ancestors is keyed: the match lists a scan passes are large, and
+// testing every pair costs time the output does not need.
 func dropContainedNetworks(networks []*net.IPNet) []*net.IPNet {
-	var kept []*net.IPNet
-	for i, n := range networks {
+	if len(networks) < 2 {
+		return networks
+	}
+	present := make(map[string]struct{}, len(networks))
+	for _, n := range networks {
+		m := ipv6Form(n)
+		ones, _ := m.Mask.Size()
+		present[prefixKey(m, ones)] = struct{}{}
+	}
+	kept := make([]*net.IPNet, 0, len(networks))
+	for _, n := range networks {
+		m := ipv6Form(n)
+		ones, _ := m.Mask.Size()
 		covered := false
-		for j, other := range networks {
-			// a network equal to another one covers it and is covered by it, and
-			// neither is redundant
-			if i == j || networkContains(n, other) {
-				continue
-			}
-			if networkContains(other, n) {
+		for parent := 0; parent < ones; parent++ {
+			if _, ok := present[prefixKey(m, parent)]; ok {
 				covered = true
 				break
 			}
@@ -634,6 +643,38 @@ func dropContainedNetworks(networks []*net.IPNet) []*net.IPNet {
 		}
 	}
 	return kept
+}
+
+// ipv6Form returns n as a 128-bit network, writing an IPv4 one in its mapped
+// form so that a mapped match and a wider IPv6 network can be compared.
+func ipv6Form(n *net.IPNet) *net.IPNet {
+	if _, bits := n.Mask.Size(); bits == 32 {
+		return ipv4ToMappedIPv6(n)
+	}
+	return n
+}
+
+// prefixKey names the prefix of n at ones in a 128-bit form, so that an
+// ancestor can be looked up rather than searched for. The bytes are cleared by
+// hand: net.IP.Mask answers nothing for a mask it does not like, which would
+// key every network the same.
+func prefixKey(n *net.IPNet, ones int) string {
+	ip := n.IP.To16()
+	if ip == nil {
+		return ""
+	}
+	prefix := make([]byte, net.IPv6len)
+	copy(prefix, ip)
+	for i := range prefix {
+		switch bits := ones - i*8; {
+		case bits >= 8:
+		case bits <= 0:
+			prefix[i] = 0
+		default:
+			prefix[i] &= byte(0xff << (8 - bits))
+		}
+	}
+	return strconv.Itoa(ones) + "|" + string(prefix)
 }
 
 // networkContains reports whether every address in b is in a. A pair of
@@ -981,8 +1022,8 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	// The modes that collect every network first keep only the part of each
 	// network that a -mi entry covers.
 	if len(matchNetworks) > 0 {
-		allCidrs = keepMatchedNetworks(allCidrs, matchNetworks)
-		skipCidrs = keepMatchedNetworks(skipCidrs, matchNetworks)
+		allCidrs = dropContainedNetworks(keepMatchedNetworks(allCidrs, matchNetworks))
+		skipCidrs = dropContainedNetworks(keepMatchedNetworks(skipCidrs, matchNetworks))
 	}
 
 	// Shuffle perform the aggregation

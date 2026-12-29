@@ -293,6 +293,53 @@ func TestProcess(t *testing.T) {
 			expectedOutput: []string{"::fffe:0:0/96", "0.0.0.0/0"},
 		},
 		{
+			// the wider match covers the input, so the input is what it covers
+			name:       "CIDRSliceByCountKeepsAnInputACoveringMatchHolds",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::ffff:10.0.0.0/120"},
+				Slices:   2,
+				MatchIP:  []string{"::fffe:0:0/95"},
+			},
+			expectedOutput: []string{"10.0.0.0/25", "10.0.0.128/25"},
+		},
+		{
+			name:       "CIDRRangeKeepsAnInputACoveringMatchHolds",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::ffff:10.0.0.0/120"},
+				Range:    true,
+				MatchIP:  []string{"::fffe:0:0/95"},
+			},
+			expectedOutput: []string{"10.0.0.0-10.0.0.255"},
+		},
+		{
+			// the collected modes count and coalesce IPv4 and IPv6 apart, so the
+			// covered piece is dropped before they see it
+			name:       "CIDRCountCountsACoveredMatchOnce",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Count:    true,
+				MatchIP:  []string{"::fffe:0:0/95", "::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"8589934592"},
+		},
+		{
+			name:       "CIDRAggregateKeepsACoveredMatchOnce",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"::fffe:0:0/95"},
+				Aggregate: true,
+				MatchIP:   []string{"::fffe:0:0/95", "::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"::fffe:0:0/95"},
+		},
+		{
 			name:       "CIDRSliceByCountWithoutMatchIsUnchanged",
 			chancidr:   make(chan string),
 			outputchan: make(chan string),
