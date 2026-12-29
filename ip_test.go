@@ -679,3 +679,42 @@ func TestToIP4(t *testing.T) {
 		require.Equal(t, tt.want, got, tt.in)
 	}
 }
+
+// A /31 is a point-to-point link with two usable addresses (RFC 3021) and a
+// /32 is a single host, so neither has a base or a broadcast address to leave
+// out: the flags do not change their count, and the two smallest networks
+// agree with the rule the rest of the function follows.
+func TestCountIPsInTheSmallestNetworks(t *testing.T) {
+	_, pointToPoint, _ := net.ParseCIDR("10.0.0.0/31")
+	_, host, _ := net.ParseCIDR("10.0.0.7/32")
+	for _, includeBase := range []bool{true, false} {
+		for _, includeBroadcast := range []bool{true, false} {
+			require.Equal(t, big.NewInt(2), CountIPsInCIDR(includeBase, includeBroadcast, pointToPoint),
+				"a /31 has two usable addresses, includeBase=%v includeBroadcast=%v", includeBase, includeBroadcast)
+			require.Equal(t, big.NewInt(1), CountIPsInCIDR(includeBase, includeBroadcast, host),
+				"a /32 is one host, includeBase=%v includeBroadcast=%v", includeBase, includeBroadcast)
+		}
+	}
+	// a /30 keeps the usual rule: two usable addresses without the base and
+	// the broadcast, four with both
+	_, four, _ := net.ParseCIDR("10.0.0.0/30")
+	require.Equal(t, big.NewInt(4), CountIPsInCIDR(true, true, four))
+	require.Equal(t, big.NewInt(2), CountIPsInCIDR(false, false, four))
+
+	// the IPv6 pair is the same case: a /128 is one host, and a /127 is a
+	// point-to-point link whose two addresses are both usable (RFC 6164),
+	// so neither has a base or a broadcast either
+	_, v6PointToPoint, _ := net.ParseCIDR("2001:db8::/127")
+	_, v6Host, _ := net.ParseCIDR("2001:db8::7/128")
+	_, v6Four, _ := net.ParseCIDR("2001:db8::/126")
+	for _, includeBase := range []bool{true, false} {
+		for _, includeBroadcast := range []bool{true, false} {
+			require.Equal(t, big.NewInt(2), CountIPsInCIDR(includeBase, includeBroadcast, v6PointToPoint),
+				"a /127 has two usable addresses, includeBase=%v includeBroadcast=%v", includeBase, includeBroadcast)
+			require.Equal(t, big.NewInt(1), CountIPsInCIDR(includeBase, includeBroadcast, v6Host),
+				"a /128 is one host, includeBase=%v includeBroadcast=%v", includeBase, includeBroadcast)
+		}
+	}
+	require.Equal(t, big.NewInt(4), CountIPsInCIDR(true, true, v6Four))
+	require.Equal(t, big.NewInt(2), CountIPsInCIDR(false, false, v6Four))
+}
