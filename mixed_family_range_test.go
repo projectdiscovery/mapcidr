@@ -16,7 +16,6 @@ func TestGetCIDRFromIPRangeRejectsMixedFamilies(t *testing.T) {
 		last  string
 	}{
 		{"ipv4 to ipv6", "1.1.1.1", "2001:db8::1"},
-		{"ipv6 to ipv4", "2001:db8::1", "1.1.1.1"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -32,9 +31,17 @@ func TestGetCIDRFromIPRangeRejectsMixedFamilies(t *testing.T) {
 		})
 	}
 
+	// an ipv6 range that ends inside the ipv4-mapped block is ipv6 space, and
+	// -count -skip-base on ::fffe:0:0/95 builds exactly that range: it has to
+	// keep converting
+	cidrs, err := GetCIDRFromIPRange(net.ParseIP("::fffe:0:1"), net.ParseIP("::ffff:ffff:ffff"))
+	if err != nil || len(cidrs) == 0 {
+		t.Fatalf("an ipv6 range ending in the ipv4-mapped block was refused: %v %v", cidrs, err)
+	}
+
 	// an address written in its ipv4-mapped form is an ipv4 address, so a range
 	// from one to the other is inside one family
-	cidrs, err := GetCIDRFromIPRange(net.ParseIP("1.1.1.1"), net.ParseIP("::ffff:1.1.1.6"))
+	cidrs, err = GetCIDRFromIPRange(net.ParseIP("1.1.1.1"), net.ParseIP("::ffff:1.1.1.6"))
 	if err != nil || len(cidrs) == 0 {
 		t.Fatalf("a range to an ipv4-mapped address was refused: %v %v", cidrs, err)
 	}

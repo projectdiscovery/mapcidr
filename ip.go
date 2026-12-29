@@ -1196,11 +1196,13 @@ func GetCIDRFromIPRange(firstIP, lastIP net.IP) ([]*net.IPNet, error) {
 		return nil, fmt.Errorf("invalid IP address in range %s-%s", firstIP, lastIP)
 	}
 	firstIP, lastIP = first16, last16
-	// a range cannot span address families: the math below partitions on a
-	// prefix of the start's family, and an end in the other family falls
-	// outside every partition, which leaves an empty slice to index
-	if (firstIP.To4() != nil) != (lastIP.To4() != nil) {
-		return nil, fmt.Errorf("ip range %s-%s mixes ipv4 and ipv6", firstIP, lastIP)
+	// a range that starts in ipv4 and ends in ipv6 cannot be converted: the
+	// math below partitions on a prefix of the start's family, so a 32-bit
+	// mask over 16-byte addresses leaves an empty partition to index. The
+	// other direction is fine and stays: an ipv6 range whose end falls in the
+	// ipv4-mapped block is still ipv6 space, and it converts today.
+	if firstIP.To4() != nil && lastIP.To4() == nil {
+		return nil, fmt.Errorf("ip range %s-%s starts in ipv4 and ends in ipv6", firstIP, lastIP)
 	}
 	// check if range is valid or not
 	if bytes.Compare(firstIP, lastIP) > 0 {
