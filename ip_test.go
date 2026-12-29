@@ -679,3 +679,25 @@ func TestToIP4(t *testing.T) {
 		require.Equal(t, tt.want, got, tt.in)
 	}
 }
+
+// A /31 is a point-to-point link with two usable addresses (RFC 3021) and a
+// /32 is a single host, so neither has a base or a broadcast address to leave
+// out: the flags do not change their count, and the two smallest networks
+// agree with the rule the rest of the function follows.
+func TestCountIPsInTheSmallestNetworks(t *testing.T) {
+	_, pointToPoint, _ := net.ParseCIDR("10.0.0.0/31")
+	_, host, _ := net.ParseCIDR("10.0.0.7/32")
+	for _, includeBase := range []bool{true, false} {
+		for _, includeBroadcast := range []bool{true, false} {
+			require.Equal(t, big.NewInt(2), CountIPsInCIDR(includeBase, includeBroadcast, pointToPoint),
+				"a /31 has two usable addresses, includeBase=%v includeBroadcast=%v", includeBase, includeBroadcast)
+			require.Equal(t, big.NewInt(1), CountIPsInCIDR(includeBase, includeBroadcast, host),
+				"a /32 is one host, includeBase=%v includeBroadcast=%v", includeBase, includeBroadcast)
+		}
+	}
+	// a /30 keeps the usual rule: two usable addresses without the base and
+	// the broadcast, four with both
+	_, four, _ := net.ParseCIDR("10.0.0.0/30")
+	require.Equal(t, big.NewInt(4), CountIPsInCIDR(true, true, four))
+	require.Equal(t, big.NewInt(2), CountIPsInCIDR(false, false, four))
+}

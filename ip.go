@@ -29,8 +29,11 @@ const (
 // Returns 0 if the input CIDR cannot be parsed.
 func CountIPsInCIDR(includeBase, includeBroadcast bool, ipnet *net.IPNet) *big.Int {
 	subnet, size := ipnet.Mask.Size()
-	if subnet == size {
-		return big.NewInt(1)
+	// a /32 is a single host, and a /31 is a point-to-point link whose two
+	// addresses are both usable (RFC 3021), so neither has a base or a
+	// broadcast address to leave out and the flags do not change the count
+	if hosts := size - subnet; hosts <= 1 {
+		return big.NewInt(int64(1) << uint(hosts))
 	}
 	numberOfIps := big.NewInt(2).Exp(big.NewInt(2), big.NewInt(int64(size-subnet)), nil)
 	if !includeBase {
