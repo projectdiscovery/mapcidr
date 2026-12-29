@@ -582,6 +582,22 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 		for _, m := range match {
 			mOnes, mBits := m.Mask.Size()
 			if nBits != mBits {
+				// An IPv4 match can lie inside a wider IPv6 input, such as
+				// ::ffff:10.0.0.0/120 inside ::fffe:0:0/95. The two are compared in
+				// IPv6 form: net.IPNet.Contains turns a mapped address into IPv4 and
+				// answers no to a 128-bit network.
+				if nBits != 128 || mBits != 32 {
+					continue
+				}
+				mapped := ipv4ToMappedIPv6(m)
+				if !networksOverlap(n, mapped) {
+					continue
+				}
+				if mOnes+96 <= nOnes {
+					kept = append(kept, n)
+					continue
+				}
+				kept = append(kept, mapped)
 				continue
 			}
 			switch {
@@ -593,6 +609,20 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 		}
 	}
 	return kept
+}
+
+// ipv4ToMappedIPv6 writes an IPv4 network in its mapped IPv6 form, so that it
+// can be compared with a wider IPv6 network.
+func ipv4ToMappedIPv6(n *net.IPNet) *net.IPNet {
+	ones, bits := n.Mask.Size()
+	ip4 := n.IP.To4()
+	if ip4 == nil || bits != 32 {
+		return n
+	}
+	mapped := make(net.IP, net.IPv6len)
+	mapped[10], mapped[11] = 0xff, 0xff
+	copy(mapped[12:], ip4)
+	return &net.IPNet{IP: mapped, Mask: net.CIDRMask(ones+96, 128)}
 }
 
 // removeFilterIPs returns networks without the addresses that -fi excludes.

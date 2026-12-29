@@ -245,6 +245,41 @@ func TestProcess(t *testing.T) {
 			expectedOutput: []string{"10.40.0.128-10.40.0.255"},
 		},
 		{
+			// An IPv4 match can lie inside a wider IPv6 input, and the two have
+			// different mask widths: the mapped form is what makes them comparable.
+			name:       "CIDRSliceByCountKeepsAMappedMatchInsideAWiderIPv6Network",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Slices:   2,
+				MatchIP:  []string{"::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"10.0.0.0/25", "10.0.0.128/25"},
+		},
+		{
+			name:       "CIDRSliceByHostKeepsAMappedMatchInsideAWiderIPv6Network",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"::fffe:0:0/95"},
+				HostCount: 128,
+				MatchIP:   []string{"::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"10.0.0.0/25", "10.0.0.128/25"},
+		},
+		{
+			name:       "CIDRRangeKeepsAMappedMatchInsideAWiderIPv6Network",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Range:    true,
+				MatchIP:  []string{"::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"10.0.0.0-10.0.0.255"},
+		},
+		{
 			name:       "CIDRSliceByCountWithoutMatchIsUnchanged",
 			chancidr:   make(chan string),
 			outputchan: make(chan string),
