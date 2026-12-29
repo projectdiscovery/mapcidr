@@ -209,6 +209,183 @@ func TestProcess(t *testing.T) {
 			expectedOutput: []string{"10.40.0.0/25", "10.40.0.128/25"},
 		},
 		{
+			// -mi is checked per address when the output is streamed, and a
+			// slice has no address to check: the part of the network the match
+			// list covers is split, as -fi already did.
+			name:       "CIDRSliceByCountKeepsOnlyTheMatchedPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.40.0.0/24"},
+				Slices:   4,
+				MatchIP:  []string{"10.40.0.128/25"},
+			},
+			expectedOutput: []string{"10.40.0.128/27", "10.40.0.160/27", "10.40.0.192/27", "10.40.0.224/27"},
+		},
+		{
+			name:       "CIDRSliceByHostKeepsOnlyTheMatchedPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"10.40.0.0/24"},
+				HostCount: 64,
+				MatchIP:   []string{"10.40.0.128/25"},
+			},
+			expectedOutput: []string{"10.40.0.128/26", "10.40.0.192/26"},
+		},
+		{
+			name:       "CIDRRangeKeepsOnlyTheMatchedPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.40.0.0/24"},
+				Range:    true,
+				MatchIP:  []string{"10.40.0.128/25"},
+			},
+			expectedOutput: []string{"10.40.0.128-10.40.0.255"},
+		},
+		{
+			// An IPv4 match can lie inside a wider IPv6 input, and the two have
+			// different mask widths: the mapped form is what makes them comparable.
+			name:       "CIDRSliceByCountKeepsAMappedMatchInsideAWiderIPv6Network",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Slices:   2,
+				MatchIP:  []string{"::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"10.0.0.0/25", "10.0.0.128/25"},
+		},
+		{
+			name:       "CIDRSliceByHostKeepsAMappedMatchInsideAWiderIPv6Network",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"::fffe:0:0/95"},
+				HostCount: 128,
+				MatchIP:   []string{"::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"10.0.0.0/25", "10.0.0.128/25"},
+		},
+		{
+			name:       "CIDRRangeKeepsAMappedMatchInsideAWiderIPv6Network",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Range:    true,
+				MatchIP:  []string{"::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"10.0.0.0-10.0.0.255"},
+		},
+		{
+			// a match inside a wider match is printed once, not once per match
+			// entry that covers it
+			name:       "CIDRSliceByCountDropsAMatchCoveredByAnotherMatch",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Slices:   2,
+				MatchIP:  []string{"::fffe:0:0/95", "::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"::fffe:0:0/96", "0.0.0.0/0"},
+		},
+		{
+			// the wider match covers the input, so the input is what it covers
+			name:       "CIDRSliceByCountKeepsAnInputACoveringMatchHolds",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::ffff:10.0.0.0/120"},
+				Slices:   2,
+				MatchIP:  []string{"::fffe:0:0/95"},
+			},
+			expectedOutput: []string{"10.0.0.0/25", "10.0.0.128/25"},
+		},
+		{
+			name:       "CIDRRangeKeepsAnInputACoveringMatchHolds",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::ffff:10.0.0.0/120"},
+				Range:    true,
+				MatchIP:  []string{"::fffe:0:0/95"},
+			},
+			expectedOutput: []string{"10.0.0.0-10.0.0.255"},
+		},
+		{
+			// the collected modes count and coalesce IPv4 and IPv6 apart, so the
+			// covered piece is dropped before they see it
+			name:       "CIDRCountCountsACoveredMatchOnce",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Count:    true,
+				MatchIP:  []string{"::fffe:0:0/95", "::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"8589934592"},
+		},
+		{
+			name:       "CIDRAggregateKeepsACoveredMatchOnce",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"::fffe:0:0/95"},
+				Aggregate: true,
+				MatchIP:   []string{"::fffe:0:0/95", "::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"::fffe:0:0/95"},
+		},
+		{
+			// the input is a range rather than a CIDR, and -mi still narrows it
+			name:       "IPRangeWithMatchKeepsTheCoveredPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.0.0.0-10.0.0.255"},
+				Range:    true,
+				MatchIP:  []string{"10.0.0.128/25"},
+			},
+			expectedOutput: []string{"10.0.0.128-10.0.0.255"},
+		},
+		{
+			// and the input can be a multi-octet pattern
+			name:       "IPPatternWithMatchKeepsTheCoveredPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.0.0.1-3"},
+				Range:    true,
+				MatchIP:  []string{"10.0.0.2/32"},
+			},
+			expectedOutput: []string{"10.0.0.2-10.0.0.2"},
+		},
+		{
+			// two match entries cover the same part of one input, which is kept once
+			name:       "CIDRSliceByCountKeepsOneResultPerCoveringMatch",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.0.0.0/24"},
+				Slices:   2,
+				MatchIP:  []string{"10.0.0.128/25", "10.0.0.128/26"},
+			},
+			expectedOutput: []string{"10.0.0.128/26", "10.0.0.192/26"},
+		},
+		{
+			name:       "CIDRSliceByCountWithoutMatchIsUnchanged",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.40.0.0/24"},
+				Slices:   2,
+			},
+			expectedOutput: []string{"10.40.0.0/25", "10.40.0.128/25"},
+		},
+		{
 			name:       "IPRangeExpansionIPv4",
 			chancidr:   make(chan string),
 			outputchan: make(chan string),
@@ -1252,4 +1429,118 @@ func TestProcessMatchIPApproxAggregateFewMatches(t *testing.T) {
 
 	both := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.0/30"}, AggregateApprox: true})
 	require.Equal(t, []string{"10.0.0.0/30"}, both)
+}
+
+// A -mi entry of one family does not match the other family when the run
+// collects its networks, the same answer the streamed output gives.
+func TestProcessMatchIPKeepsFamiliesApartInCollectedModes(t *testing.T) {
+	inputs := []string{"10.0.0.0/30", "2001:db8::/126"}
+	ipv6 := []string{"2001:db8::", "2001:db8::1", "2001:db8::2", "2001:db8::3"}
+	ipv4 := []string{"10.0.0.0", "10.0.0.1", "10.0.0.2", "10.0.0.3"}
+
+	for _, tc := range []struct {
+		match     string
+		want      []string
+		aggregate string
+	}{
+		{match: "::/0", want: ipv6, aggregate: "2001:db8::/126"},
+		{match: "0.0.0.0/0", want: ipv4, aggregate: "10.0.0.0/30"},
+	} {
+		t.Run(tc.match, func(t *testing.T) {
+			match := goflags.StringSlice{tc.match}
+			streamed := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match})
+			require.ElementsMatch(t, tc.want, streamed)
+
+			counted := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, Count: true})
+			require.Equal(t, []string{"4"}, counted)
+
+			sorted := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, SortAscending: true})
+			require.Equal(t, tc.want, sorted)
+
+			aggregated := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: match, Aggregate: true})
+			require.Equal(t, []string{tc.aggregate}, aggregated)
+		})
+	}
+}
+
+// A mapped-written -mi entry matches an IPv6 input in the collected modes, the
+// same way it does in -r, -sbc and -sbh, while a plain IPv4 entry in the list
+// does not.
+func TestProcessMatchIPMappedMatchInCollectedModes(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  []string
+		wantA []string
+	}{
+		{input: "::/64", want: []string{"256"}, wantA: []string{"10.0.0.0/24"}},
+		{input: "::fffe:0:0/95", want: []string{"256"}, wantA: []string{"10.0.0.0/24"}},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			for _, match := range []goflags.StringSlice{
+				{"::ffff:10.0.0.0/120"},
+				{"0.0.0.0/0", "::ffff:10.0.0.0/120"},
+			} {
+				base := Options{FileCidr: []string{tc.input}, MatchIP: match}
+
+				counted := base
+				counted.Count = true
+				require.Equal(t, tc.want, runProcessSkipFlags(t, counted), "-c %v", match)
+
+				aggregated := base
+				aggregated.Aggregate = true
+				require.Equal(t, tc.wantA, runProcessSkipFlags(t, aggregated), "-a %v", match)
+
+				sorted := base
+				sorted.SortAscending = true
+				require.Len(t, runProcessSkipFlags(t, sorted), 256, "-s %v", match)
+			}
+		})
+	}
+}
+
+// A mapped-written -mi entry still matches an IPv6 input when a plain wider
+// IPv4 entry is in the list too: plain 0.0.0.0/0 does not replace it, only the
+// mapped-written entry matches.
+func TestProcessMatchIPKeepsPlainWiderMatchApartFromMappedEntry(t *testing.T) {
+	match := goflags.StringSlice{"0.0.0.0/0", "::ffff:10.0.0.0/120"}
+	base := Options{FileCidr: []string{"::/64"}, MatchIP: match}
+
+	ranged := base
+	ranged.Range = true
+	require.Equal(t, []string{"10.0.0.0-10.0.0.255"}, runProcessSkipFlags(t, ranged), "-r")
+
+	sliced := base
+	sliced.Slices = 2
+	require.Equal(t, []string{"10.0.0.0/25", "10.0.0.128/25"}, runProcessSkipFlags(t, sliced), "-sbc")
+
+	hosts := base
+	hosts.HostCount = 128
+	require.Equal(t, []string{"10.0.0.0/25", "10.0.0.128/25"}, runProcessSkipFlags(t, hosts), "-sbh")
+}
+
+// -r, -sbc and -sbh hold a plain IPv4 -mi entry and an IPv6 input apart, and
+// the other way round, as the streamed output does: 0.0.0.0/0 does not take the
+// place of ::/64, and ::/0 does not keep an IPv4 network, range or pattern.
+func TestProcessMatchIPKeepsFamiliesApartInSplitModes(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		match string
+	}{
+		{input: "::/64", match: "0.0.0.0/0"},
+		{input: "2001:db8::1-2001:db8::2", match: "0.0.0.0/0"},
+		{input: "10.0.0.0/30", match: "::/0"},
+		{input: "10.0.0.0-10.0.0.3", match: "::/0"},
+		{input: "10.0.0.1-3", match: "::/0"},
+	} {
+		t.Run(tc.input+" "+tc.match, func(t *testing.T) {
+			base := Options{FileCidr: []string{tc.input}, MatchIP: goflags.StringSlice{tc.match}}
+			ranged, sliced, hosts := base, base, base
+			ranged.Range = true
+			sliced.Slices = 2
+			hosts.HostCount = 2
+			require.Empty(t, runProcessSkipFlags(t, ranged), "-r")
+			require.Empty(t, runProcessSkipFlags(t, sliced), "-sbc")
+			require.Empty(t, runProcessSkipFlags(t, hosts), "-sbh")
+		})
+	}
 }
