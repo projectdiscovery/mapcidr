@@ -858,7 +858,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 					for _, ip := range ips {
 						patternNetworks = append(patternNetworks, &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)})
 					}
-					patternNetworks = dropContainedNetworks(keepMatchedNetworks(patternNetworks, matchNetworks))
+					// every host here is a /32, so nothing can be covered by another
+					// one: the match filter alone is what this path needs
+					patternNetworks = keepMatchedNetworks(patternNetworks, matchNetworks)
 					ips = ips[:0]
 					for _, pn := range patternNetworks {
 						ips = append(ips, pn.IP)
