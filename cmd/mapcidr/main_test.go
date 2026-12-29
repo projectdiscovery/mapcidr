@@ -1253,3 +1253,37 @@ func TestProcessMatchIPApproxAggregateFewMatches(t *testing.T) {
 	both := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.0/30"}, AggregateApprox: true})
 	require.Equal(t, []string{"10.0.0.0/30"}, both)
 }
+
+// A -sbc request a prefix cannot meet is reported instead of being met with a
+// single subnet and no word. The output itself is unchanged.
+func TestSliceShortfall(t *testing.T) {
+	tests := []struct {
+		name         string
+		cidr         string
+		requested    int
+		produced     int
+		wantEmpty    bool
+		wantContains []string
+	}{
+		{name: "a /28 cannot give 20 slices", cidr: "10.0.0.0/28", requested: 20, produced: 1, wantContains: []string{"10.0.0.0/28", "16 addresses", "20 slices", "1 subnet"}},
+		{name: "a /32 cannot give 2 slices", cidr: "10.0.0.1/32", requested: 2, produced: 1, wantContains: []string{"1 addresses", "2 slices"}},
+		{name: "a met request says nothing", cidr: "10.0.0.0/24", requested: 4, produced: 4, wantEmpty: true},
+		{name: "one slice was asked for", cidr: "10.0.0.0/24", requested: 1, produced: 1, wantEmpty: true},
+		{name: "no slices were asked for", cidr: "10.0.0.0/24", requested: 0, produced: 1, wantEmpty: true},
+		{name: "an unparsable prefix says nothing", cidr: "not-a-cidr", requested: 4, produced: 1, wantEmpty: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := sliceShortfall(tt.cidr, tt.requested, tt.produced)
+			if tt.wantEmpty {
+				require.Empty(t, got)
+				return
+			}
+			require.NotEmpty(t, got)
+			for _, want := range tt.wantContains {
+				require.Contains(t, got, want)
+			}
+		})
+	}
+}

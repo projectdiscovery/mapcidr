@@ -1194,6 +1194,12 @@ func commonFuncWithSkip(cidr string, outputchan chan string, skip map[string]str
 		if err != nil {
 			closeAndFatal("%s\n", err)
 		}
+		if shortfall := sliceShortfall(cidr, options.Slices, len(subnets)); shortfall != "" {
+			// Info, not Warning: the default log level is LevelInfo, so a
+			// warning is dropped unless -v is given, which is exactly the
+			// silence this message exists to break.
+			gologger.Info().Msg(shortfall)
+		}
 		for _, subnet := range subnets {
 			outputchan <- subnet.String()
 		}
@@ -1219,6 +1225,23 @@ func commonFuncWithSkip(cidr string, outputchan chan string, skip map[string]str
 			filterIPsFromFlagList(outputchan, ip, ipFlagList)
 		}
 	}
+}
+
+// sliceShortfall describes a -sbc request that could not be met, or returns an
+// empty string when it was. A prefix that cannot be divided that many times
+// comes back from SplitN as a single subnet, and printing it without a word made
+// "10.0.0.0/28 into 20 slices" look like it had been done.
+func sliceShortfall(cidr string, requested, produced int) string {
+	if requested <= 0 || produced >= requested {
+		return ""
+	}
+	_, ipnet, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return ""
+	}
+	addresses := mapcidr.AddressCountIpnet(ipnet)
+	return fmt.Sprintf("%s holds %d addresses and cannot be divided into %d slices: listing %d subnet(s)\n",
+		cidr, addresses, requested, produced)
 }
 
 func output(outputchan chan string) error {
