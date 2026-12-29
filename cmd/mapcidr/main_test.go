@@ -209,6 +209,52 @@ func TestProcess(t *testing.T) {
 			expectedOutput: []string{"10.40.0.0/25", "10.40.0.128/25"},
 		},
 		{
+			// -mi is checked per address when the output is streamed, and a
+			// slice has no address to check: the part of the network the match
+			// list covers is split, as -fi already did.
+			name:       "CIDRSliceByCountKeepsOnlyTheMatchedPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.40.0.0/24"},
+				Slices:   4,
+				MatchIP:  []string{"10.40.0.128/25"},
+			},
+			expectedOutput: []string{"10.40.0.128/27", "10.40.0.160/27", "10.40.0.192/27", "10.40.0.224/27"},
+		},
+		{
+			name:       "CIDRSliceByHostKeepsOnlyTheMatchedPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr:  []string{"10.40.0.0/24"},
+				HostCount: 64,
+				MatchIP:   []string{"10.40.0.128/25"},
+			},
+			expectedOutput: []string{"10.40.0.128/26", "10.40.0.192/26"},
+		},
+		{
+			name:       "CIDRRangeKeepsOnlyTheMatchedPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.40.0.0/24"},
+				Range:    true,
+				MatchIP:  []string{"10.40.0.128/25"},
+			},
+			expectedOutput: []string{"10.40.0.128-10.40.0.255"},
+		},
+		{
+			name:       "CIDRSliceByCountWithoutMatchIsUnchanged",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.40.0.0/24"},
+				Slices:   2,
+			},
+			expectedOutput: []string{"10.40.0.0/25", "10.40.0.128/25"},
+		},
+		{
 			name:       "IPRangeExpansionIPv4",
 			chancidr:   make(chan string),
 			outputchan: make(chan string),

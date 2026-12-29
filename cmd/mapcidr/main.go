@@ -670,6 +670,17 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		asnNumberList []string
 	)
 
+	// -mi is read once: it is applied per address when the output is streamed,
+	// and to the networks themselves in every mode that collects them first or
+	// prints them as a range or as slices, where there is no address to check.
+	var matchNetworks []*net.IPNet
+	if len(options.MatchIP) > 0 {
+		matchNetworks, err = matchNetworksForCollect()
+		if err != nil {
+			gologger.Fatal().Msgf("%s\n", err)
+		}
+	}
+
 	ranger, err = ipranger.New()
 	if err != nil {
 		gologger.Fatal().Msgf("%s\n", err)
@@ -816,6 +827,12 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			}
 			skipCidrs = append(skipCidrs, trimmedNetworks...)
 		} else {
+			// -r, -sbc and -sbh print a network or its slices, not the addresses
+			// inside it, so the per-address -mi check never sees them: keep the
+			// part of the network the match list covers, as -fi already does.
+			if len(matchNetworks) > 0 && splitsOutput() {
+				cidrsToProcess = keepMatchedNetworks(cidrsToProcess, matchNetworks)
+			}
 			for _, pCidr := range cidrsToProcess {
 				commonFuncWithSkip(pCidr.String(), outputchan, origSkip)
 			}
@@ -886,14 +903,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 		}
 	}
 
-	// -mi is applied per address when the output is streamed. The modes
-	// that collect every network first keep only the part of each network
-	// that a -mi entry covers.
-	if len(options.MatchIP) > 0 {
-		matchNetworks, err := matchNetworksForCollect()
-		if err != nil {
-			fatalf("%s\n", err)
-		}
+	// The modes that collect every network first keep only the part of each
+	// network that a -mi entry covers.
+	if len(matchNetworks) > 0 {
 		allCidrs = keepMatchedNetworks(allCidrs, matchNetworks)
 		skipCidrs = keepMatchedNetworks(skipCidrs, matchNetworks)
 	}
