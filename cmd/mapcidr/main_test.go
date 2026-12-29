@@ -1253,3 +1253,54 @@ func TestProcessMatchIPApproxAggregateFewMatches(t *testing.T) {
 	both := runProcessSkipFlags(t, Options{FileCidr: inputs, MatchIP: goflags.StringSlice{"10.0.0.0/30"}, AggregateApprox: true})
 	require.Equal(t, []string{"10.0.0.0/30"}, both)
 }
+
+// -if formats addresses. A line that is not an address has no notation, so it
+// is printed as it is: it used to be printed as "<nil>", losing the result.
+func TestIPFormatPrintsNonAddressLinesAsTheyAre(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+		// the output path arrives as its own argument: a temporary directory
+		// with a space in it would be split in half by the fields above
+		os.Args = append(os.Args, "-o", os.Getenv("MAPCIDR_TEST_OUT"))
+		main()
+		return
+	}
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.txt")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestIPFormatPrintsNonAddressLinesAsTheyAre$")
+	cmd.Env = append(os.Environ(),
+		"MAPCIDR_TEST_MAIN_ARGS=-cl 10.0.0.0/24 -c -if 1 -silent -duc",
+		"MAPCIDR_TEST_OUT="+out,
+	)
+	require.NoError(t, cmd.Run())
+
+	content, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Equal(t, "256\n", string(content), "the count must be printed, not <nil>")
+}
+
+// An address that a format does not apply to stays suppressed: the IPv4-only
+// formats print nothing for an IPv6 address, and the non-address pass-through
+// must not turn that into the address itself.
+func TestIPFormatStillSuppressesAnAddressTheFormatDoesNotApplyTo(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+		os.Args = append(os.Args, "-o", os.Getenv("MAPCIDR_TEST_OUT"))
+		main()
+		return
+	}
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.txt")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestIPFormatStillSuppressesAnAddressTheFormatDoesNotApplyTo$")
+	cmd.Env = append(os.Environ(),
+		"MAPCIDR_TEST_MAIN_ARGS=-cl ::1 -if 3 -silent -duc",
+		"MAPCIDR_TEST_OUT="+out,
+	)
+	require.NoError(t, cmd.Run())
+
+	content, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Empty(t, string(content), "an IPv4-only format prints nothing for an IPv6 address")
+}
