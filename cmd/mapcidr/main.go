@@ -559,25 +559,45 @@ func filterNetworksFor(network *net.IPNet) ([]*net.IPNet, error) {
 
 // matchNetworksForCollect returns the -mi entries as networks, an
 // IPv4-mapped entry in its IPv4 form, merged so that no two of them overlap.
-func matchNetworksForCollect() ([]*net.IPNet, error) {
+// It also returns the keys of the merged IPv4 networks that hold an entry
+// written in its IPv4-mapped form: only those are compared with IPv6 inputs.
+func matchNetworksForCollect() ([]*net.IPNet, map[string]struct{}, error) {
 	networks, err := cidrsToNetworks(options.MatchIP)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var written []*net.IPNet
 	for i, n := range networks {
 		networks[i] = mappedToIPv4(n)
+		if networks[i] != n {
+			written = append(written, networks[i])
+		}
 	}
 	ipv4, ipv6 := mapcidr.CoalesceCIDRs(networks)
-	return append(ipv4, ipv6...), nil
+	mapped := make(map[string]struct{})
+	for _, m := range ipv4 {
+		for _, w := range written {
+			if m.Contains(w.IP) {
+				mapped[networkKey(m)] = struct{}{}
+				break
+			}
+		}
+	}
+	return append(ipv4, ipv6...), mapped, nil
 }
 
 // keepMatchedNetworks returns the part of each network that one of the match
 // networks covers: the network itself when a match network contains it, or
 // the match network when it lies inside the network.
-func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
+// An IPv4 side and an IPv6 side are compared only when the IPv4 one was
+// written in its IPv4-mapped form, an input as such or a match whose key is in
+// mapped: a plain IPv4 network never matches an IPv6 one, as in the streamed
+// output, so 0.0.0.0/0 does not take the place of ::/64.
+func keepMatchedNetworks(networks, match []*net.IPNet, mapped map[string]struct{}) []*net.IPNet {
 	var kept []*net.IPNet
-	for _, n := range networks {
-		n = mappedToIPv4(n)
+	for _, written := range networks {
+		n := mappedToIPv4(written)
+		inputMapped := n != written
 		nOnes, nBits := n.Mask.Size()
 		// two match entries can cover the same part of one input, and the input
 		// is what that part is: it is kept once
@@ -593,6 +613,12 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 		for _, m := range match {
 			mOnes, mBits := m.Mask.Size()
 			if nBits != mBits {
+				if nBits == 32 && !inputMapped {
+					continue
+				}
+				if _, ok := mapped[networkKey(m)]; mBits == 32 && !ok {
+					continue
+				}
 				// An IPv4 side and an IPv6 side can cover each other, such as
 				// ::ffff:10.0.0.0/120 inside ::fffe:0:0/95 or the other way round.
 				// Both are compared in IPv6 form: net.IPNet.Contains turns a mapped
@@ -640,7 +666,7 @@ func keepSameFamilyMatches(networks, match []*net.IPNet) []*net.IPNet {
 		if _, bits := mappedToIPv4(n).Mask.Size(); bits == 32 {
 			family = ipv4
 		}
-		kept = append(kept, keepMatchedNetworks([]*net.IPNet{n}, family)...)
+		kept = append(kept, keepMatchedNetworks([]*net.IPNet{n}, family, nil)...)
 	}
 	return kept
 }
@@ -812,8 +838,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	// and to the networks themselves in every mode that collects them first or
 	// prints them as a range or as slices, where there is no address to check.
 	var matchNetworks []*net.IPNet
+	var mappedMatches map[string]struct{}
 	if len(options.MatchIP) > 0 {
-		matchNetworks, err = matchNetworksForCollect()
+		matchNetworks, mappedMatches, err = matchNetworksForCollect()
 		if err != nil {
 			gologger.Fatal().Msgf("%s\n", err)
 		}
@@ -883,7 +910,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 					}
 					// every host here is a /32, so nothing can be covered by another
 					// one: the match filter alone is what this path needs
-					patternNetworks = keepMatchedNetworks(patternNetworks, matchNetworks)
+					patternNetworks = keepMatchedNetworks(patternNetworks, matchNetworks, mappedMatches)
 					ips = ips[:0]
 					for _, pn := range patternNetworks {
 						ips = append(ips, pn.IP)
@@ -982,7 +1009,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			// inside it, so the per-address -mi check never sees them: keep the
 			// part of the network the match list covers, as -fi already does.
 			if len(matchNetworks) > 0 && splitsOutput() {
-				cidrsToProcess = dropContainedNetworks(keepMatchedNetworks(cidrsToProcess, matchNetworks))
+				cidrsToProcess = dropContainedNetworks(keepMatchedNetworks(cidrsToProcess, matchNetworks, mappedMatches))
 			}
 			for _, pCidr := range cidrsToProcess {
 				commonFuncWithSkip(pCidr.String(), outputchan, origSkip)
@@ -1018,7 +1045,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 					fatalf("%s\n", err)
 				}
 				if len(matchNetworks) > 0 {
-					filtered = dropContainedNetworks(keepMatchedNetworks(filtered, matchNetworks))
+					filtered = dropContainedNetworks(keepMatchedNetworks(filtered, matchNetworks, mappedMatches))
 				}
 			}
 			for _, cidr := range filtered {
@@ -1052,7 +1079,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			allCidrs = append(allCidrs, cidrs...)
 		} else {
 			if splitsOutput() && len(matchNetworks) > 0 {
-				cidrs = dropContainedNetworks(keepMatchedNetworks(cidrs, matchNetworks))
+				cidrs = dropContainedNetworks(keepMatchedNetworks(cidrs, matchNetworks, mappedMatches))
 			}
 			for _, cidr := range cidrs {
 				commonFunc(cidr.String(), outputchan)

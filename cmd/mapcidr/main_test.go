@@ -1462,3 +1462,30 @@ func TestProcessMatchIPKeepsFamiliesApartInCollectedModes(t *testing.T) {
 		})
 	}
 }
+
+// -r, -sbc and -sbh hold a plain IPv4 -mi entry and an IPv6 input apart, and
+// the other way round, as the streamed output does: 0.0.0.0/0 does not take the
+// place of ::/64, and ::/0 does not keep an IPv4 network, range or pattern.
+func TestProcessMatchIPKeepsFamiliesApartInSplitModes(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		match string
+	}{
+		{input: "::/64", match: "0.0.0.0/0"},
+		{input: "2001:db8::1-2001:db8::2", match: "0.0.0.0/0"},
+		{input: "10.0.0.0/30", match: "::/0"},
+		{input: "10.0.0.0-10.0.0.3", match: "::/0"},
+		{input: "10.0.0.1-3", match: "::/0"},
+	} {
+		t.Run(tc.input+" "+tc.match, func(t *testing.T) {
+			base := Options{FileCidr: []string{tc.input}, MatchIP: goflags.StringSlice{tc.match}}
+			ranged, sliced, hosts := base, base, base
+			ranged.Range = true
+			sliced.Slices = 2
+			hosts.HostCount = 2
+			require.Empty(t, runProcessSkipFlags(t, ranged), "-r")
+			require.Empty(t, runProcessSkipFlags(t, sliced), "-sbc")
+			require.Empty(t, runProcessSkipFlags(t, hosts), "-sbh")
+		})
+	}
+}
