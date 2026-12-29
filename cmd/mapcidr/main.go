@@ -579,6 +579,17 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 	for _, n := range networks {
 		n = mappedToIPv4(n)
 		nOnes, nBits := n.Mask.Size()
+		// two match entries can cover the same part of one input, and the input
+		// is what that part is: it is kept once
+		seen := make(map[string]struct{})
+		add := func(x *net.IPNet) {
+			key := networkKey(x)
+			if _, ok := seen[key]; ok {
+				return
+			}
+			seen[key] = struct{}{}
+			kept = append(kept, x)
+		}
 		for _, m := range match {
 			mOnes, mBits := m.Mask.Size()
 			if nBits != mBits {
@@ -594,17 +605,17 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 				}
 				if mFormOnes <= nFormOnes {
 					// the match covers the input, so the input is what it covers
-					kept = append(kept, n)
+					add(n)
 					continue
 				}
-				kept = append(kept, m)
+				add(m)
 				continue
 			}
 			switch {
 			case mOnes <= nOnes && m.Contains(n.IP):
-				kept = append(kept, n)
+				add(n)
 			case nOnes < mOnes && n.Contains(m.IP):
-				kept = append(kept, m)
+				add(m)
 			}
 		}
 	}
@@ -654,6 +665,14 @@ func ipv6Form(n *net.IPNet) *net.IPNet {
 	return n
 }
 
+// networkKey names a network in the 128-bit form two representations of the
+// same network share.
+func networkKey(n *net.IPNet) string {
+	m := ipv6Form(n)
+	ones, _ := m.Mask.Size()
+	return prefixKey(m, ones)
+}
+
 // prefixKey names the prefix of n at ones in a 128-bit form, so that an
 // ancestor can be looked up rather than searched for. The bytes are cleared by
 // hand: net.IP.Mask answers nothing for a mask it does not like, which would
@@ -675,26 +694,6 @@ func prefixKey(n *net.IPNet, ones int) string {
 		}
 	}
 	return strconv.Itoa(ones) + "|" + string(prefix)
-}
-
-// networkContains reports whether every address in b is in a. A pair of
-// different mask widths is compared in IPv6 form, where a mapped IPv4 network
-// has a prefix an IPv6 network can hold.
-func networkContains(a, b *net.IPNet) bool {
-	aOnes, aBits := a.Mask.Size()
-	bOnes, bBits := b.Mask.Size()
-	switch {
-	case aBits == 32 && bBits == 32:
-		return aOnes <= bOnes && a.Contains(b.IP)
-	case aBits == 128 && bBits == 32:
-		return networkContains(a, ipv4ToMappedIPv6(b))
-	case aBits == 32 && bBits == 128:
-		return networkContains(ipv4ToMappedIPv6(a), b)
-	default:
-		// networksOverlap masks both sides itself: net.IPNet.Contains turns a
-		// mapped address into IPv4 and answers no to a 128-bit network.
-		return aOnes <= bOnes && networksOverlap(a, b)
-	}
 }
 
 // ipv4ToMappedIPv6 writes an IPv4 network in its mapped IPv6 form, so that it
@@ -854,6 +853,17 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 					}
 				}
 
+				if splitsOutput() && len(matchNetworks) > 0 {
+					patternNetworks := make([]*net.IPNet, 0, len(ips))
+					for _, ip := range ips {
+						patternNetworks = append(patternNetworks, &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)})
+					}
+					patternNetworks = dropContainedNetworks(keepMatchedNetworks(patternNetworks, matchNetworks))
+					ips = ips[:0]
+					for _, pn := range patternNetworks {
+						ips = append(ips, pn.IP)
+					}
+				}
 				for _, ip := range ips {
 					ipStr := ip.String()
 					if (options.SkipBaseIP && mapcidr.IsBaseIP(ipStr)) || (options.SkipBroadcastIP && mapcidr.IsBroadcastIP(ipStr)) {
@@ -982,6 +992,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 				if err != nil {
 					fatalf("%s\n", err)
 				}
+				if len(matchNetworks) > 0 {
+					filtered = dropContainedNetworks(keepMatchedNetworks(filtered, matchNetworks))
+				}
 			}
 			for _, cidr := range filtered {
 				commonFuncWithSkip(cidr.String(), outputchan, nil)
@@ -1013,6 +1026,9 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			}
 			allCidrs = append(allCidrs, cidrs...)
 		} else {
+			if splitsOutput() && len(matchNetworks) > 0 {
+				cidrs = dropContainedNetworks(keepMatchedNetworks(cidrs, matchNetworks))
+			}
 			for _, cidr := range cidrs {
 				commonFunc(cidr.String(), outputchan)
 			}

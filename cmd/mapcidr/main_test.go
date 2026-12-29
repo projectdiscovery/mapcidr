@@ -340,6 +340,42 @@ func TestProcess(t *testing.T) {
 			expectedOutput: []string{"::fffe:0:0/95"},
 		},
 		{
+			// the input is a range rather than a CIDR, and -mi still narrows it
+			name:       "IPRangeWithMatchKeepsTheCoveredPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.0.0.0-10.0.0.255"},
+				Range:    true,
+				MatchIP:  []string{"10.0.0.128/25"},
+			},
+			expectedOutput: []string{"10.0.0.128-10.0.0.255"},
+		},
+		{
+			// and the input can be a multi-octet pattern
+			name:       "IPPatternWithMatchKeepsTheCoveredPart",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.0.0.1-3"},
+				Range:    true,
+				MatchIP:  []string{"10.0.0.2/32"},
+			},
+			expectedOutput: []string{"10.0.0.2-10.0.0.2"},
+		},
+		{
+			// two match entries cover the same part of one input, which is kept once
+			name:       "CIDRSliceByCountKeepsOneResultPerCoveringMatch",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"10.0.0.0/24"},
+				Slices:   2,
+				MatchIP:  []string{"10.0.0.128/25", "10.0.0.128/26"},
+			},
+			expectedOutput: []string{"10.0.0.128/26", "10.0.0.192/26"},
+		},
+		{
 			name:       "CIDRSliceByCountWithoutMatchIsUnchanged",
 			chancidr:   make(chan string),
 			outputchan: make(chan string),
