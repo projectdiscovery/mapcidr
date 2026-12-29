@@ -611,6 +611,51 @@ func keepMatchedNetworks(networks, match []*net.IPNet) []*net.IPNet {
 	return kept
 }
 
+// dropContainedNetworks removes a kept network when another kept network covers
+// it, so a match inside a wider match is printed once instead of once per match
+// entry that covers it.
+func dropContainedNetworks(networks []*net.IPNet) []*net.IPNet {
+	var kept []*net.IPNet
+	for i, n := range networks {
+		covered := false
+		for j, other := range networks {
+			// a network equal to another one covers it and is covered by it, and
+			// neither is redundant
+			if i == j || networkContains(n, other) {
+				continue
+			}
+			if networkContains(other, n) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			kept = append(kept, n)
+		}
+	}
+	return kept
+}
+
+// networkContains reports whether every address in b is in a. A pair of
+// different mask widths is compared in IPv6 form, where a mapped IPv4 network
+// has a prefix an IPv6 network can hold.
+func networkContains(a, b *net.IPNet) bool {
+	aOnes, aBits := a.Mask.Size()
+	bOnes, bBits := b.Mask.Size()
+	switch {
+	case aBits == 32 && bBits == 32:
+		return aOnes <= bOnes && a.Contains(b.IP)
+	case aBits == 128 && bBits == 32:
+		return networkContains(a, ipv4ToMappedIPv6(b))
+	case aBits == 32 && bBits == 128:
+		return networkContains(ipv4ToMappedIPv6(a), b)
+	default:
+		// networksOverlap masks both sides itself: net.IPNet.Contains turns a
+		// mapped address into IPv4 and answers no to a 128-bit network.
+		return aOnes <= bOnes && networksOverlap(a, b)
+	}
+}
+
 // ipv4ToMappedIPv6 writes an IPv4 network in its mapped IPv6 form, so that it
 // can be compared with a wider IPv6 network.
 func ipv4ToMappedIPv6(n *net.IPNet) *net.IPNet {
@@ -861,7 +906,7 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			// inside it, so the per-address -mi check never sees them: keep the
 			// part of the network the match list covers, as -fi already does.
 			if len(matchNetworks) > 0 && splitsOutput() {
-				cidrsToProcess = keepMatchedNetworks(cidrsToProcess, matchNetworks)
+				cidrsToProcess = dropContainedNetworks(keepMatchedNetworks(cidrsToProcess, matchNetworks))
 			}
 			for _, pCidr := range cidrsToProcess {
 				commonFuncWithSkip(pCidr.String(), outputchan, origSkip)

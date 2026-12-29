@@ -280,6 +280,19 @@ func TestProcess(t *testing.T) {
 			expectedOutput: []string{"10.0.0.0-10.0.0.255"},
 		},
 		{
+			// a match inside a wider match is printed once, not once per match
+			// entry that covers it
+			name:       "CIDRSliceByCountDropsAMatchCoveredByAnotherMatch",
+			chancidr:   make(chan string),
+			outputchan: make(chan string),
+			options: Options{
+				FileCidr: []string{"::fffe:0:0/95"},
+				Slices:   2,
+				MatchIP:  []string{"::fffe:0:0/95", "::ffff:10.0.0.0/120"},
+			},
+			expectedOutput: []string{"::fffe:0:0/96", "0.0.0.0/0"},
+		},
+		{
 			name:       "CIDRSliceByCountWithoutMatchIsUnchanged",
 			chancidr:   make(chan string),
 			outputchan: make(chan string),
