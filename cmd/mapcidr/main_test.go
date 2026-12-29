@@ -117,6 +117,54 @@ func TestOutputDrainsChannelAfterWriteError(t *testing.T) {
 	}
 }
 
+// -if formats IPs only. Every other kind of output must not turn into "<nil>".
+//
+//nolint:paralleltest // writeOutput reads the package-level options.
+func TestWriteOutputIPFormats(t *testing.T) {
+	allFormats := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
+	tests := []struct {
+		name    string
+		item    string
+		formats []string
+		want    string
+	}{
+		{"IPv4", "10.0.0.1", []string{"1", "5"}, "10.0.0.1\n167772161\n"},
+		{"IPv6", "2001:db8::1", []string{"1"}, "2001:db8::1\n"},
+		{"IPv4Port", "10.0.0.1:80", []string{"1", "5", "9"}, "10.0.0.1:80\n167772161:80\n%31%30%2E%30%2E%30%2E%31:80\n"},
+		{"IPv6Port", "[2001:db8::1]:80", []string{"1"}, "[2001:db8::1]:80\n"},
+		{"IPv4PortToIPv6", "10.0.0.1:80", []string{"8"}, "[::ffff:0a00:0001]:80\n"},
+		{"IPv6PortURLEncoded", "[::1]:80", []string{"9"}, "[%3A%3A%31]:80\n"},
+		{"IPv6PortDecimal", "[::1]:80", []string{"5"}, "[1]:80\n"},
+		{"IPv6PortSeveralFormats", "[2001:db8::1]:80", []string{"2", "8"}, "[2001:db8::1]:80\n[2001:db8::1]:80\n"},
+		{"IPv4CIDR", "10.0.0.0/30", []string{"1", "5"}, "10.0.0.0/30\n"},
+		{"IPv6CIDR", "2001:db8::/126", []string{"5"}, "2001:db8::/126\n"},
+		{"IPv4OnlyFormatOnCIDR", "10.0.0.0/30", []string{"3"}, "10.0.0.0/30\n"},
+		{"Range", "10.0.0.0-10.0.0.3", []string{"1"}, "10.0.0.0-10.0.0.3\n"},
+		{"Count", "4", []string{"1"}, "4\n"},
+		{"URLEncodedCIDR", "1.0.0.0/8", []string{"9"}, "%31%2E%30%2E%30%2E%30%2F%38\n"},
+		{"AllFormatsOnCIDR", "1.0.0.0/8", allFormats, "1.0.0.0/8\n%31%2E%30%2E%30%2E%30%2F%38\n"},
+	}
+	old := options
+	t.Cleanup(func() { options = old })
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options = &Options{IPFormats: tt.formats, ZeroPadNumberOfZeroes: 3}
+			f, err := os.Create(filepath.Join(t.TempDir(), "out.txt"))
+			require.NoError(t, err)
+
+			outputchan := make(chan string, 1)
+			outputchan <- tt.item
+			close(outputchan)
+			require.NoError(t, writeOutput(f, outputchan))
+			require.NoError(t, f.Close())
+
+			data, err := os.ReadFile(f.Name())
+			require.NoError(t, err)
+			require.Equal(t, tt.want, string(data))
+		})
+	}
+}
+
 func TestProcess(t *testing.T) {
 	tests := []struct {
 		name           string

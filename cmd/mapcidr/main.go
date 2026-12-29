@@ -1459,7 +1459,7 @@ func writeOutput(f *os.File, outputchan chan string) error {
 		}
 
 		if len(options.IPFormats) > 0 {
-			if err := outputItems(f, mapcidr.AlterIP(o, options.IPFormats, options.ZeroPadNumberOfZeroes, options.ZeroPadPermute)...); err != nil {
+			if err := outputItems(f, applyIPFormats(o)...); err != nil {
 				firstErr = err
 			}
 		} else if err := outputItems(f, o); err != nil {
@@ -1467,6 +1467,41 @@ func writeOutput(f *os.File, outputchan chan string) error {
 		}
 	}
 	return firstErr
+}
+
+// applyIPFormats returns item in the -if formats. The IP of an ip:port item
+// (-sp) is formatted and the port is kept. A CIDR, an IP range or a count has
+// no IP to format, so it stays as it is; only format 9 (URL encoding) works on
+// any text.
+func applyIPFormats(item string) []string {
+	alter := func(ip string, formats []string) []string {
+		return mapcidr.AlterIP(ip, formats, options.ZeroPadNumberOfZeroes, options.ZeroPadPermute)
+	}
+	if net.ParseIP(item) != nil {
+		return alter(item, options.IPFormats)
+	}
+	if host, port, err := net.SplitHostPort(item); err == nil {
+		altered := alter(host, options.IPFormats)
+		for i, ip := range altered {
+			if strings.Contains(host, ":") {
+				// keep the brackets of an IPv6 host, even when its
+				// formatted form (URL encoded, decimal) has no colon
+				altered[i] = "[" + ip + "]:" + port
+				continue
+			}
+			altered[i] = net.JoinHostPort(ip, port)
+		}
+		return altered
+	}
+
+	var items []string
+	if slices.ContainsFunc(options.IPFormats, func(format string) bool { return format != "9" }) {
+		items = append(items, item)
+	}
+	if slices.Contains(options.IPFormats, "9") {
+		items = append(items, alter(item, []string{"9"})...)
+	}
+	return items
 }
 
 func outputItems(f *os.File, items ...string) error {
