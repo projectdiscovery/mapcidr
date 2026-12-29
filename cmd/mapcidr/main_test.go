@@ -1463,6 +1463,41 @@ func TestProcessMatchIPKeepsFamiliesApartInCollectedModes(t *testing.T) {
 	}
 }
 
+// A mapped-written -mi entry matches an IPv6 input in the collected modes, the
+// same way it does in -r, -sbc and -sbh, while a plain IPv4 entry in the list
+// does not.
+func TestProcessMatchIPMappedMatchInCollectedModes(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  []string
+		wantA []string
+	}{
+		{input: "::/64", want: []string{"256"}, wantA: []string{"10.0.0.0/24"}},
+		{input: "::fffe:0:0/95", want: []string{"256"}, wantA: []string{"10.0.0.0/24"}},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			for _, match := range []goflags.StringSlice{
+				{"::ffff:10.0.0.0/120"},
+				{"0.0.0.0/0", "::ffff:10.0.0.0/120"},
+			} {
+				base := Options{FileCidr: []string{tc.input}, MatchIP: match}
+
+				counted := base
+				counted.Count = true
+				require.Equal(t, tc.want, runProcessSkipFlags(t, counted), "-c %v", match)
+
+				aggregated := base
+				aggregated.Aggregate = true
+				require.Equal(t, tc.wantA, runProcessSkipFlags(t, aggregated), "-a %v", match)
+
+				sorted := base
+				sorted.SortAscending = true
+				require.Len(t, runProcessSkipFlags(t, sorted), 256, "-s %v", match)
+			}
+		})
+	}
+}
+
 // A mapped-written -mi entry still matches an IPv6 input when a plain wider
 // IPv4 entry is in the list too: plain 0.0.0.0/0 does not replace it, only the
 // mapped-written entry matches.

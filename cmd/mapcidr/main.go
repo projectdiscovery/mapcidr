@@ -656,11 +656,16 @@ func keepMatchedNetworks(networks, match []*net.IPNet, mapped map[string]struct{
 // keepSameFamilyMatches is keepMatchedNetworks with each network held against
 // the match entries of its own family only, which is the answer the streamed
 // output gives: ::/0 does not match an IPv4 input there, so it does not here.
-func keepSameFamilyMatches(networks, match []*net.IPNet) []*net.IPNet {
+// A match written in IPv4-mapped form also matches an IPv6 input, since the
+// mapped addresses inside it are written in IPv4 form in the streamed output.
+func keepSameFamilyMatches(networks, match []*net.IPNet, mapped map[string]struct{}) []*net.IPNet {
 	var ipv4, ipv6 []*net.IPNet
 	for _, m := range match {
 		if _, bits := m.Mask.Size(); bits == 32 {
 			ipv4 = append(ipv4, m)
+			if _, ok := mapped[networkKey(m)]; ok {
+				ipv6 = append(ipv6, m)
+			}
 		} else {
 			ipv6 = append(ipv6, m)
 		}
@@ -671,7 +676,7 @@ func keepSameFamilyMatches(networks, match []*net.IPNet) []*net.IPNet {
 		if _, bits := mappedToIPv4(n).Mask.Size(); bits == 32 {
 			family = ipv4
 		}
-		kept = append(kept, keepMatchedNetworks([]*net.IPNet{n}, family, nil)...)
+		kept = append(kept, keepMatchedNetworks([]*net.IPNet{n}, family, mapped)...)
 	}
 	return kept
 }
@@ -1095,8 +1100,8 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 	// The modes that collect every network first keep only the part of each
 	// network that a -mi entry covers.
 	if len(matchNetworks) > 0 {
-		allCidrs = dropContainedNetworks(keepSameFamilyMatches(allCidrs, matchNetworks))
-		skipCidrs = dropContainedNetworks(keepSameFamilyMatches(skipCidrs, matchNetworks))
+		allCidrs = dropContainedNetworks(keepSameFamilyMatches(allCidrs, matchNetworks, mappedMatches))
+		skipCidrs = dropContainedNetworks(keepSameFamilyMatches(skipCidrs, matchNetworks, mappedMatches))
 	}
 
 	// Shuffle perform the aggregation
