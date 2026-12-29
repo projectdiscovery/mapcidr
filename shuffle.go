@@ -2,7 +2,6 @@ package mapcidr
 
 import (
 	"fmt"
-	"math"
 	"math/big"
 	"net"
 
@@ -75,27 +74,44 @@ func ShuffleCidrsWithPortsAndSeed(cidrs []*net.IPNet, ports []int, seed int64) c
 	return out
 }
 
-// PickIP takes an ip from a list of subnets
+// PickIP takes an ip from a list of subnets. An index outside the list returns
+// "", so a caller that miscalculates cannot be handed an address from a network
+// it never passed in.
 func PickIP(cidrs []*net.IPNet, index int64) string {
+	if index < 0 {
+		return ""
+	}
+	remaining := big.NewInt(index)
 	for _, target := range cidrs {
-		subnetIpsCount := shuffleCount(target)
-		if index < subnetIpsCount {
-			return PickSubnetIP(target, index)
+		count := shuffleBigCount(target)
+		if remaining.Cmp(count) < 0 {
+			return PickSubnetIP(target, remaining.Int64())
 		}
-		index -= subnetIpsCount
+		remaining.Sub(remaining, count)
 	}
 
 	return ""
 }
 
-// PickSubnetIP takes an ip from a subnet
+// PickSubnetIP takes an ip from a subnet. An index outside the subnet returns
+// "", so a caller that miscalculates cannot be handed an address from the
+// neighbouring network.
 func PickSubnetIP(network *net.IPNet, index int64) string {
-	if network.IP.To4() == nil {
-		ip := new(big.Int).SetBytes(network.IP.To16())
+	if network == nil || index < 0 || new(big.Int).SetInt64(index).Cmp(shuffleBigCount(network)) >= 0 {
+		return ""
+	}
+	// Add to the network base, not to the address the caller happened to put in
+	// the IPNet: 10.0.0.3/30 with index 3 is 10.0.0.3, not 10.0.0.6.
+	base := network.IP
+	if masked := network.IP.Mask(network.Mask); masked != nil {
+		base = masked
+	}
+	if base.To4() == nil {
+		ip := new(big.Int).SetBytes(base.To16())
 		ip.Add(ip, big.NewInt(index))
 		return net.IP(ip.FillBytes(make([]byte, net.IPv6len))).String()
 	}
-	return Inet_ntoa(Inet_aton(network.IP) + index).String()
+	return Inet_ntoa(Inet_aton(base) + index).String()
 }
 
 // coalesceAllCIDRs merges the cidrs of both IP families into one list.
@@ -108,15 +124,6 @@ func coalesceAllCIDRs(cidrs []*net.IPNet) []*net.IPNet {
 func shuffleBigCount(network *net.IPNet) *big.Int {
 	prefixLen, bits := network.Mask.Size()
 	return new(big.Int).Lsh(big.NewInt(1), uint(bits-prefixLen))
-}
-
-// shuffleCount returns the number of addresses in a subnet, capped at math.MaxInt64.
-func shuffleCount(network *net.IPNet) int64 {
-	count := shuffleBigCount(network)
-	if !count.IsInt64() {
-		return math.MaxInt64
-	}
-	return count.Int64()
 }
 
 // shuffleSize counts the addresses of the coalesced cidrs, times portsCount
@@ -143,8 +150,12 @@ func ValidateShuffleSize(cidrs []*net.IPNet, portsCount int) error {
 	return err
 }
 
-// PickPort takes a port from a list
+// PickPort takes a port from a list. An index outside the list returns -1: no
+// caller can use that as a port, and it beats a panic in the middle of a scan.
 func PickPort(ports []int, index int) int {
+	if index < 0 || index >= len(ports) {
+		return -1
+	}
 	return ports[index]
 }
 

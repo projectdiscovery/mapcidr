@@ -3,6 +3,7 @@ package mapcidr
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"math"
 	"net"
 	"strings"
 )
@@ -33,10 +34,18 @@ func inc(ip net.IP) net.IP {
 // 	return decIP
 // }
 
-// TotalIPSInCidrs calculates the number of ips in the diven cidrs
+// TotalIPSInCidrs calculates the number of ips in the given cidrs.
+//
+// The sum saturates at math.MaxUint64 like the counts it adds: two ranges that
+// each hold 2^64 addresses or more would otherwise wrap, and a total of zero
+// would say the list is empty.
 func TotalIPSInCidrs(cidrs []*net.IPNet) (totalIPs uint64) {
 	for _, cidr := range cidrs {
-		totalIPs += AddressCountIpnet(cidr)
+		count := AddressCountIpnet(cidr)
+		if totalIPs > math.MaxUint64-count {
+			return math.MaxUint64
+		}
+		totalIPs += count
 	}
 
 	return

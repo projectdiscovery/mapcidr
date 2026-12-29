@@ -183,22 +183,27 @@ func assertPartitionsInput(t *testing.T, got []*net.IPNet, want *net.IPNet, n in
 		t.Fatalf("got %d subnets, want %d", len(got), n)
 	}
 
-	var total uint64
-	wantOnes, _ := want.Mask.Size()
+	// Counted with big.Int, not AddressCountIpnet: a wide IPv6 subnet holds more
+	// than 2^64 addresses, which that function saturates at math.MaxUint64, and a
+	// sum of saturated counts is not the size of anything.
+	total := new(big.Int)
+	wantOnes, wantBits := want.Mask.Size()
 	sorted := make([]*net.IPNet, 0, len(got))
 	for _, subnet := range got {
 		if subnet == nil || subnet.Mask == nil || subnet.IP == nil {
 			t.Fatalf("got an unset subnet: %v", subnet)
 		}
-		if ones, _ := subnet.Mask.Size(); ones < wantOnes || !want.Contains(subnet.IP) {
+		ones, bits := subnet.Mask.Size()
+		if ones < wantOnes || !want.Contains(subnet.IP) {
 			t.Fatalf("subnet %s is not contained in %s", subnet, want)
 		}
-		total += AddressCountIpnet(subnet)
+		total.Add(total, new(big.Int).Lsh(big.NewInt(1), uint(bits-ones)))
 		sorted = append(sorted, subnet)
 	}
 
-	if wantTotal := AddressCountIpnet(want); total != wantTotal {
-		t.Fatalf("subnets cover %d addresses, want %d", total, wantTotal)
+	wantTotal := new(big.Int).Lsh(big.NewInt(1), uint(wantBits-wantOnes))
+	if total.Cmp(wantTotal) != 0 {
+		t.Fatalf("subnets cover %s addresses, want %s", total, wantTotal)
 	}
 
 	// aligned CIDR blocks either nest or are disjoint, so after sorting by
