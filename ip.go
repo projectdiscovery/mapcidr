@@ -1195,6 +1195,11 @@ func GetCIDRFromIPRange(firstIP, lastIP net.IP) ([]*net.IPNet, error) {
 	if first16 == nil || last16 == nil {
 		return nil, fmt.Errorf("invalid IP address in range %s-%s", firstIP, lastIP)
 	}
+	// A range spanning both families has no CIDR tiling; IpRangeToCIDR
+	// already rejects it, and the range math below panics on it.
+	if (firstIP.To4() == nil) != (lastIP.To4() == nil) {
+		return nil, fmt.Errorf("start and end types are different: %s-%s", firstIP, lastIP)
+	}
 	firstIP, lastIP = first16, last16
 	// check if range is valid or not
 	if bytes.Compare(firstIP, lastIP) > 0 {
