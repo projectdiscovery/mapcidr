@@ -1287,3 +1287,42 @@ func TestSliceShortfall(t *testing.T) {
 		})
 	}
 }
+
+// The shortfall notice reaches stderr through the real CLI path, and stdout
+// stays the subnets alone. Testing sliceShortfall by itself would keep passing
+// if the notice stopped being printed or moved to stdout.
+func TestSliceShortfallIsReportedOnStderr(t *testing.T) {
+	if args := os.Getenv("MAPCIDR_TEST_MAIN_ARGS"); args != "" {
+		os.Args = append([]string{"mapcidr"}, strings.Fields(args)...)
+		main()
+		os.Exit(0) // keep the test framework's "PASS" out of stdout
+	}
+
+	run := func(args string) (string, string) {
+		var stdout, stderr strings.Builder
+
+		self := "-test.run=^TestSliceShortfallIsReportedOnStderr$"
+		cmd := exec.CommandContext(t.Context(), os.Args[0], self) //nolint:gosec // re-exec of the test binary
+		cmd.Env = append(os.Environ(), "MAPCIDR_TEST_MAIN_ARGS="+args)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		require.NoError(t, cmd.Run(), "stderr: %s", stderr.String())
+
+		return stdout.String(), stderr.String()
+	}
+
+	// a request the prefix cannot meet: the single subnet on stdout, one notice on stderr
+	stdout, stderr := run("-duc -cidr 192.0.2.0/28 -sbc 20")
+	require.Equal(t, "192.0.2.0/28\n", stdout, "the output itself is unchanged")
+	require.Contains(t, stderr, "192.0.2.0/28 holds 16 addresses and cannot be divided into 20 slices: listing 1 subnet(s)")
+
+	// a request that is met: the four subnets, and no notice
+	stdout, stderr = run("-duc -cidr 192.0.2.0/24 -sbc 4")
+	require.Equal(t, "192.0.2.0/26\n192.0.2.64/26\n192.0.2.128/26\n192.0.2.192/26\n", stdout)
+	require.NotContains(t, stderr, "cannot be divided")
+
+	// a host count larger than the prefix is the answer, not a shortfall
+	stdout, stderr = run("-duc -cidr 192.0.2.0/28 -sbh 100")
+	require.Equal(t, "192.0.2.0/28\n", stdout)
+	require.NotContains(t, stderr, "cannot be divided")
+}
