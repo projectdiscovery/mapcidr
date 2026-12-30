@@ -396,13 +396,14 @@ func TestFindMinCIDRIPv6ShortPrefix(t *testing.T) {
 
 func TestFindMinCIDRRepresentations(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		ips  []net.IP
-		want string
+		name    string
+		ips     []net.IP
+		want    string
+		wantErr bool
 	}{
-		{"IPv6", []net.IP{net.ParseIP("2001:db8::1"), net.ParseIP("2001:db8::ff")}, "2001:db8::/120"},
-		{"mapped", []net.IP{net.ParseIP("192.0.2.1"), net.ParseIP("192.0.2.255")}, "192.0.2.0/24"},
-		{"nil", []net.IP{nil}, "<nil>"},
+		{"IPv6", []net.IP{net.ParseIP("2001:db8::1"), net.ParseIP("2001:db8::ff")}, "2001:db8::/120", false},
+		{"mapped", []net.IP{net.ParseIP("192.0.2.1"), net.ParseIP("192.0.2.255")}, "192.0.2.0/24", false},
+		{"nil", []net.IP{nil}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			networks := make([]*net.IPNet, 129)
@@ -410,6 +411,12 @@ func TestFindMinCIDRRepresentations(t *testing.T) {
 				networks[i] = &net.IPNet{IP: tc.ips[i%len(tc.ips)]}
 			}
 			got, err := FindMinCIDR(networks)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("got %v, want an error", got)
+				}
+				return
+			}
 			if err != nil || got.String() != tc.want {
 				t.Fatalf("got %v, %v; want %s", got, err, tc.want)
 			}
@@ -429,22 +436,30 @@ func TestFindMinCIDRMixedRepresentations(t *testing.T) {
 			maximum net.IP
 			other   net.IP
 			want    string
+			wantErr bool
 		}{
-			{"IPv6", net.IP{10, 128, 0, 1}, net.IP{10, 0, 0, 0}, net.IP{10, 255, 255, 255}, net.ParseIP("a80::1"), "10.0.0.0/8"},
-			{"mapped", net.IP{0, 0, 0, 128}, net.IP{0, 0, 0, 0}, net.IP{0, 0, 0, 255}, net.ParseIP("192.0.2.1"), "0.0.0.0/24"},
-			{"nil", net.IP{10, 128, 0, 1}, net.IP{10, 0, 0, 0}, net.IP{10, 255, 255, 255}, nil, "<nil>"},
+			// A list mixing IPv4 and IPv6 has no single CIDR containing
+			// both. It used to return a network containing neither, and
+			// panic when the IPv6 address sorted first.
+			{"IPv6", net.IP{10, 128, 0, 1}, net.IP{10, 0, 0, 0}, net.IP{10, 255, 255, 255}, net.ParseIP("a80::1"), "", true},
+			{"mapped", net.IP{0, 0, 0, 128}, net.IP{0, 0, 0, 0}, net.IP{0, 0, 0, 255}, net.ParseIP("192.0.2.1"), "0.0.0.0/0", false},
+			{"nil", net.IP{10, 128, 0, 1}, net.IP{10, 0, 0, 0}, net.IP{10, 255, 255, 255}, nil, "", true},
 		} {
 			t.Run(fmt.Sprintf("%s/position=%d", tc.name, position), func(t *testing.T) {
 				networks := make([]*net.IPNet, 129)
 				for i := range networks {
 					networks[i] = &net.IPNet{IP: bytes.Clone(tc.middle)}
 				}
-				// Preserve extrema found before switching representations, including
-				// the existing byte ordering of mixed IPv4 and IPv6 inputs.
 				networks[1].IP = tc.minimum
 				networks[2].IP = tc.maximum
 				networks[position].IP = tc.other
 				got, err := FindMinCIDR(networks)
+				if tc.wantErr {
+					if err == nil {
+						t.Fatalf("got %v, want an error", got)
+					}
+					return
+				}
 				if err != nil || got.String() != tc.want {
 					t.Fatalf("got %v, %v; want %s", got, err, tc.want)
 				}

@@ -604,17 +604,47 @@ func FindMinCIDR(ipNets []*net.IPNet) (*net.IPNet, error) {
 		return nil, errors.New("empty IP list")
 	}
 
+	// All addresses must be from one family. Comparing a 4-byte IPv4
+	// address with a 16-byte IPv6 address byte by byte gave a network that
+	// contains neither, and panicked when the IPv6 address was the smaller
+	// one. IPv4-mapped addresses count as IPv4 and are normalised to
+	// 4 bytes, so mixed representations of IPv4 still work.
+	ips := make([]net.IP, len(ipNets))
+	isIPv4 := false
+	for i, ipNet := range ipNets {
+		if ipNet == nil || ipNet.IP == nil {
+			return nil, errors.New("empty IP in list")
+		}
+		ip := ipNet.IP
+		if ip4 := ip.To4(); ip4 != nil {
+			if i > 0 && !isIPv4 {
+				return nil, fmt.Errorf("ip list mixes ipv4 and ipv6 addresses: %s", ip)
+			}
+			isIPv4 = true
+			ip = ip4
+		} else {
+			if i > 0 && isIPv4 {
+				return nil, fmt.Errorf("ip list mixes ipv4 and ipv6 addresses: %s", ip)
+			}
+			ip = ip.To16()
+			if ip == nil {
+				return nil, fmt.Errorf("invalid IP address: %s", ipNet.IP)
+			}
+		}
+		ips[i] = ip
+	}
+
 	// Find the minimum and maximum IP addresses
-	minIP := ipNets[0].IP
-	maxIP := ipNets[0].IP
+	minIP := ips[0]
+	maxIP := ips[0]
 	if len(minIP) == net.IPv4len {
 		// Unsigned integer order matches byte order for four-byte addresses.
 		// Keep the extrema when a mixed representation needs byte comparisons.
 		minValue := binary.BigEndian.Uint32(minIP)
 		maxValue := minValue
 		i := 1
-		for ; i < len(ipNets); i++ {
-			ip := ipNets[i].IP
+		for ; i < len(ips); i++ {
+			ip := ips[i]
 			if len(ip) != net.IPv4len {
 				break
 			}
@@ -626,14 +656,14 @@ func FindMinCIDR(ipNets []*net.IPNet) (*net.IPNet, error) {
 				maxValue, maxIP = value, ip
 			}
 		}
-		ipNets = ipNets[i:]
+		ips = ips[i:]
 	}
-	for _, ipNet := range ipNets {
-		if bytes.Compare(ipNet.IP, minIP) < 0 {
-			minIP = ipNet.IP
+	for _, ip := range ips {
+		if bytes.Compare(ip, minIP) < 0 {
+			minIP = ip
 		}
-		if bytes.Compare(ipNet.IP, maxIP) > 0 {
-			maxIP = ipNet.IP
+		if bytes.Compare(ip, maxIP) > 0 {
+			maxIP = ip
 		}
 	}
 
