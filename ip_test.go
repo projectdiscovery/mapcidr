@@ -733,3 +733,14 @@ func TestToIP4(t *testing.T) {
 		require.Equal(t, tt.want, got, tt.in)
 	}
 }
+
+func TestGetCIDRFromIPRangeMixedFamilies(t *testing.T) {
+	for _, tc := range []struct{ first, last string }{
+		{"10.0.0.5", "2001:db8::5"},
+		{"2001:db8::5", "10.0.0.5"},
+	} {
+		if _, err := GetCIDRFromIPRange(net.ParseIP(tc.first), net.ParseIP(tc.last)); err == nil {
+			t.Errorf("GetCIDRFromIPRange(%s, %s) returned no error for mixed IP families", tc.first, tc.last)
+		}
+	}
+}
