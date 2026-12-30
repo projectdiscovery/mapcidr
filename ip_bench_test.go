@@ -80,6 +80,13 @@ func BenchmarkFindMinCIDRInputOrder(b *testing.B) {
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					result, err := FindMinCIDR(networks)
+					// a mixed IPv4 and IPv6 list is an error now
+					if order == "mixed" {
+						if err == nil {
+							b.Fatal("FindMinCIDR: expected an error for a mixed list")
+						}
+						continue
+					}
 					if err != nil || result == nil {
 						b.Fatalf("FindMinCIDR: %v", err)
 					}
