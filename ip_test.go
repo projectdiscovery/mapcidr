@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"math/rand"
 	"net"
+	"strings"
 	"testing"
 
 	sliceutil "github.com/projectdiscovery/utils/slice"
@@ -465,6 +466,44 @@ func TestFindMinCIDRMixedRepresentations(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestFindMinCIDRInvalidLists(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		networks []*net.IPNet
+		wantErr  string
+	}{
+		{"IPv6 sorts first", []*net.IPNet{{IP: net.IP{10, 0, 0, 0}}, {IP: net.ParseIP("::1")}}, "mixes ipv4 and ipv6"},
+		{"IPv6 first", []*net.IPNet{{IP: net.ParseIP("::1")}, {IP: net.IP{10, 0, 0, 0}}}, "mixes ipv4 and ipv6"},
+		{"IPv6 sorts last", []*net.IPNet{{IP: net.IP{10, 0, 0, 0}}, {IP: net.ParseIP("2001:db8::")}}, "mixes ipv4 and ipv6"},
+		{"nil network", []*net.IPNet{{IP: net.IP{10, 0, 0, 1}}, nil}, "empty IP in list"},
+		{"nil IP", []*net.IPNet{{IP: net.IP{10, 0, 0, 1}}, {}}, "empty IP in list"},
+		{"invalid length", []*net.IPNet{{IP: net.IP{10, 0, 0, 1, 2}}}, "invalid IP address"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := FindMinCIDR(tc.networks)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got %v, %v; want an error containing %q", got, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestFindMinCIDRAllocations(t *testing.T) {
+	networks := make([]*net.IPNet, 4096)
+	for i := range networks {
+		networks[i] = &net.IPNet{IP: net.IP{10, 0, byte(i >> 8), byte(i)}}
+	}
+	// The diff, the mask and the masked address; nothing per input.
+	allocs := testing.AllocsPerRun(10, func() {
+		if _, err := FindMinCIDR(networks); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs > 3 {
+		t.Fatalf("FindMinCIDR made %v allocations, want at most 3", allocs)
 	}
 }
 
