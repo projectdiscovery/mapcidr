@@ -1222,6 +1222,68 @@ func TestProcessSortAndShuffleConvertIPVersion(t *testing.T) {
 	}
 }
 
+// -r, -sbc and -sbh print ranges and networks instead of addresses, and -t4
+// and -t6 convert those as well.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessRangeAndSlicesConvertIPVersion(t *testing.T) {
+	inputs := []string{"10.0.0.0/30", "2001:db8::/127"}
+	tests := []struct {
+		name    string
+		options Options
+		want    []string
+	}{
+		{
+			name:    "range to IPv6",
+			options: Options{Range: true, ToIP6: true},
+			want: []string{
+				"00:00:00:00:00:ffff:0a00:0000-00:00:00:00:00:ffff:0a00:0003",
+				"2001:db8::-2001:db8::1",
+			},
+		},
+		{
+			name:    "range to IPv4",
+			options: Options{Range: true, ToIP4: true},
+			want:    []string{"10.0.0.0-10.0.0.3"},
+		},
+		{
+			name:    "slices by CIDR count to IPv6",
+			options: Options{Slices: 2, ToIP6: true},
+			want: []string{
+				"00:00:00:00:00:ffff:0a00:0000/127",
+				"00:00:00:00:00:ffff:0a00:0002/127",
+				"2001:db8::/128",
+				"2001:db8::1/128",
+			},
+		},
+		{
+			name:    "slices by CIDR count to IPv4",
+			options: Options{Slices: 2, ToIP4: true},
+			want:    []string{"10.0.0.0/31", "10.0.0.2/31"},
+		},
+		{
+			name:    "slices by host count to IPv6",
+			options: Options{HostCount: 2, ToIP6: true},
+			want: []string{
+				"00:00:00:00:00:ffff:0a00:0000/127",
+				"00:00:00:00:00:ffff:0a00:0002/127",
+				"2001:db8::/127",
+			},
+		},
+		{
+			name:    "slices by host count to IPv4",
+			options: Options{HostCount: 2, ToIP4: true},
+			want:    []string{"10.0.0.0/31", "10.0.0.2/31"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.options.FileCidr = inputs
+			require.Equal(t, tt.want, runProcessSkipFlags(t, tt.options))
+		})
+	}
+}
+
 // A -fi list can hold IPv4 and IPv6 entries at once. Each input network is
 // filtered by the entries of its own IP version, and the others are ignored.
 //

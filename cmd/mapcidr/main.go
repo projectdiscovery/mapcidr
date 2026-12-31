@@ -432,7 +432,7 @@ func sendToOutputChannel(ip string, channel chan string) {
 	}
 }
 
-// sendCIDRToOutputChannel applies -t4/-t6 to aggregated CIDRs the same way
+// sendCIDRToOutputChannel applies -t4/-t6 to aggregated and sliced CIDRs the same way
 // sendToOutputChannel does for individual IPs. The prefix length is adjusted
 // when an IPv4 network is mapped into IPv6; pure IPv6 networks are dropped
 // under -t4, matching the expansion path.
@@ -1392,7 +1392,15 @@ func commonFuncWithSkip(cidr string, outputchan chan string, skip map[string]str
 		if err != nil {
 			closeAndFatal("%s\n", err)
 		}
-		outputchan <- fmt.Sprintf("%s-%s", firstIP, lastIP)
+		first, ok := convertIPVersion(firstIP.String())
+		if !ok {
+			return
+		}
+		last, ok := convertIPVersion(lastIP.String())
+		if !ok {
+			return
+		}
+		outputchan <- first + "-" + last
 		return
 	}
 	if options.Slices > 0 {
@@ -1401,7 +1409,7 @@ func commonFuncWithSkip(cidr string, outputchan chan string, skip map[string]str
 			closeAndFatal("%s\n", err)
 		}
 		for _, subnet := range subnets {
-			outputchan <- subnet.String()
+			sendCIDRToOutputChannel(subnet, outputchan)
 		}
 	} else if options.HostCount > 0 {
 		subnets, err := mapcidr.SplitByNumber(cidr, options.HostCount)
@@ -1409,7 +1417,7 @@ func commonFuncWithSkip(cidr string, outputchan chan string, skip map[string]str
 			closeAndFatal("%s\n", err)
 		}
 		for _, subnet := range subnets {
-			outputchan <- subnet.String()
+			sendCIDRToOutputChannel(subnet, outputchan)
 		}
 	} else {
 		ipFlagList := prepareIPsFromCidrFlagList(slices.Concat(options.MatchIP, options.FilterIP))
