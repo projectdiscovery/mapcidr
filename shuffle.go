@@ -1,6 +1,7 @@
 package mapcidr
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/big"
@@ -90,12 +91,32 @@ func PickIP(cidrs []*net.IPNet, index int64) string {
 
 // PickSubnetIP takes an ip from a subnet
 func PickSubnetIP(network *net.IPNet, index int64) string {
-	if network.IP.To4() == nil {
-		ip := new(big.Int).SetBytes(network.IP.To16())
-		ip.Add(ip, big.NewInt(index))
-		return net.IP(ip.FillBytes(make([]byte, net.IPv6len))).String()
+	if network == nil || network.IP == nil {
+		return ""
 	}
-	return Inet_ntoa(Inet_aton(network.IP) + index).String()
+	if _, bits := network.Mask.Size(); bits == 0 {
+		return ""
+	}
+	if network.IP.To4() != nil {
+		masked := normalizeIPv4Net(network)
+		baseIP := masked.IP.Mask(masked.Mask).To4()
+		if baseIP == nil {
+			return ""
+		}
+		base := binary.BigEndian.Uint32(baseIP)
+		return Inet_ntoa(int64(base) + index).String()
+	}
+	ip16 := network.IP.To16()
+	if ip16 == nil {
+		return ""
+	}
+	baseIP := ip16.Mask(network.Mask)
+	if baseIP == nil {
+		return ""
+	}
+	ip := new(big.Int).SetBytes(baseIP)
+	ip.Add(ip, big.NewInt(index))
+	return net.IP(ip.FillBytes(make([]byte, net.IPv6len))).String()
 }
 
 // coalesceAllCIDRs merges the cidrs of both IP families into one list.
