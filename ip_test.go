@@ -733,3 +733,23 @@ func TestToIP4(t *testing.T) {
 		require.Equal(t, tt.want, got, tt.in)
 	}
 }
+
+func TestCountIPsInCIDRInvalid(t *testing.T) {
+	require.Equal(t, int64(0), CountIPsInCIDR(true, true, nil).Int64())
+	require.Equal(t, int64(0), CountIPsInCIDR(true, true, &net.IPNet{}).Int64())
+	nonCanonical := &net.IPNet{IP: net.IPv4(10, 0, 0, 0), Mask: net.IPMask{255, 0, 255, 0}}
+	require.Equal(t, int64(0), CountIPsInCIDR(true, true, nonCanonical).Int64())
+	_, v4, _ := net.ParseCIDR("192.0.2.1/32")
+	require.Equal(t, int64(1), CountIPsInCIDR(true, true, v4).Int64())
+	_, v6, _ := net.ParseCIDR("2001:db8::/126")
+	require.Equal(t, int64(4), CountIPsInCIDR(true, true, v6).Int64())
+	require.Equal(t, int64(2), CountIPsInCIDR(false, false, v6).Int64())
+	require.Equal(t, int64(1), CountIPsInCIDRs(true, true, nil, nonCanonical, v4).Int64())
+}
+
+func TestInetAtonSafety(t *testing.T) {
+	require.Equal(t, int64(0x0a000001), Inet_aton(net.ParseIP("10.0.0.1")))
+	require.Equal(t, int64(0x0a000001), Inet_aton(net.ParseIP("::ffff:10.0.0.1")))
+	require.Equal(t, int64(0), Inet_aton(nil))
+	require.Equal(t, int64(0), Inet_aton(net.ParseIP("2001:db8::1")))
+}
