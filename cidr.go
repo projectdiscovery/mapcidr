@@ -11,6 +11,9 @@ import (
 
 // AddressRange returns the first and last addresses in the given CIDR range.
 func AddressRange(network *net.IPNet) (firstIP, lastIP net.IP, err error) {
+	if network == nil {
+		return nil, nil, errors.New("nil network")
+	}
 	prefixLen, maskBits := network.Mask.Size()
 	if maskBits == 0 {
 		return nil, nil, fmt.Errorf("invalid network mask: %s", network.Mask)
@@ -71,7 +74,13 @@ func AddressCount(cidr string) (uint64, error) {
 // AddressCount and TotalIPSInCidrs) will still produce incorrect results for
 // large IPv6 ranges: a range of 2^64 or more addresses counts as zero.
 func AddressCountIpnet(network *net.IPNet) uint64 {
+	if network == nil {
+		return 0
+	}
 	prefixLen, bits := network.Mask.Size()
+	if bits == 0 {
+		return 0
+	}
 	return 1 << (uint64(bits) - uint64(prefixLen))
 }
 
@@ -97,6 +106,9 @@ func SplitByNumber(iprange string, number int) ([]*net.IPNet, error) {
 // SplitIPNetByNumber splits an IPNet into subnets with the closest n
 // umber of hosts per subnet.
 func SplitIPNetByNumber(ipnet *net.IPNet, number int) ([]*net.IPNet, error) {
+	if ipnet == nil {
+		return nil, errors.New("nil network")
+	}
 	if number <= 0 {
 		return nil, fmt.Errorf("hosts per subnet must be positive, got %d", number)
 	}
@@ -104,6 +116,9 @@ func SplitIPNetByNumber(ipnet *net.IPNet, number int) ([]*net.IPNet, error) {
 	// AddressCountIpnet wraps to zero from 2^64 addresses up, so count with
 	// big.Int.
 	prefixLen, bits := ipnet.Mask.Size()
+	if bits == 0 {
+		return nil, fmt.Errorf("invalid network mask: %s", ipnet.Mask)
+	}
 	optimalSplit := new(big.Int).Lsh(big.NewInt(1), uint(bits-prefixLen))
 	// round the result down
 	optimalSplit.Quo(optimalSplit, big.NewInt(int64(number)))
@@ -128,12 +143,21 @@ func SplitN(iprange string, n int) ([]*net.IPNet, error) {
 // SplitIPNetIntoN attempts to split a ipnet in the exact number of subnets
 func SplitIPNetIntoN(iprange *net.IPNet, n int) ([]*net.IPNet, error) {
 	var err error
+	if iprange == nil {
+		return nil, errors.New("nil network")
+	}
 	if n <= 1 {
 		return []*net.IPNet{iprange}, nil
 	}
-	subnets := make([]*net.IPNet, 0, n)
+	if n > maxSplitSubnets {
+		return nil, fmt.Errorf("%w: splitting %s into %d subnets exceeds maximum %d", errTooManySubnets, iprange, n, maxSplitSubnets)
+	}
 
 	prefixLen, bits := iprange.Mask.Size()
+	if bits == 0 {
+		return nil, fmt.Errorf("invalid network mask: %s", iprange.Mask)
+	}
+	subnets := make([]*net.IPNet, 0, n)
 	availableBits := bits - prefixLen
 	requiredBits := 0
 	if n > 1 {

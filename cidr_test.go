@@ -415,3 +415,33 @@ func TestSplitIPNetIntoNLargeCount(t *testing.T) {
 	}
 	assertPartitionsInput(t, got, ipnet, n)
 }
+
+func TestCIDRBoundsAndInvalidMasks(t *testing.T) {
+	_, _, err := AddressRange(nil)
+	if err == nil {
+		t.Fatal("AddressRange(nil) should return an error")
+	}
+	if got := AddressCountIpnet(nil); got != 0 {
+		t.Fatalf("AddressCountIpnet(nil) = %d, want 0", got)
+	}
+	nonCanonical := &net.IPNet{IP: net.IPv4(10, 0, 0, 0), Mask: net.IPMask{255, 0, 255, 0}}
+	if got := AddressCountIpnet(nonCanonical); got != 0 {
+		t.Fatalf("AddressCountIpnet(nonCanonical) = %d, want 0", got)
+	}
+	if _, err := SplitIPNetByNumber(nil, 1); err == nil {
+		t.Fatal("SplitIPNetByNumber(nil, 1) should return an error")
+	}
+	if _, err := SplitIPNetByNumber(nonCanonical, 1); err == nil {
+		t.Fatal("SplitIPNetByNumber(nonCanonical, 1) should return an error")
+	}
+	if _, err := SplitIPNetIntoN(nil, 2); err == nil {
+		t.Fatal("SplitIPNetIntoN(nil, 2) should return an error")
+	}
+	if _, err := SplitIPNetIntoN(nonCanonical, 2); err == nil {
+		t.Fatal("SplitIPNetIntoN(nonCanonical, 2) should return an error")
+	}
+	_, v4, _ := net.ParseCIDR("10.0.0.0/8")
+	if _, err := SplitIPNetIntoN(v4, maxSplitSubnets+1); err == nil {
+		t.Fatal("SplitIPNetIntoN exceeding maxSplitSubnets should return an error")
+	}
+}
