@@ -28,7 +28,13 @@ const (
 // determines how many IP addresses reside within that CIDR.
 // Returns 0 if the input CIDR cannot be parsed.
 func CountIPsInCIDR(includeBase, includeBroadcast bool, ipnet *net.IPNet) *big.Int {
+	if ipnet == nil {
+		return big.NewInt(0)
+	}
 	subnet, size := ipnet.Mask.Size()
+	if size == 0 {
+		return big.NewInt(0)
+	}
 	if subnet == size {
 		return big.NewInt(1)
 	}
@@ -966,21 +972,11 @@ func Inet_ntoa(ipnr int64) net.IP { //nolint
 
 // Inet_aton convert net.IP to int64
 func Inet_aton(ipnr net.IP) int64 { //nolint
-	bits := strings.Split(ipnr.String(), ".")
-
-	b0, _ := strconv.Atoi(bits[0])
-	b1, _ := strconv.Atoi(bits[1])
-	b2, _ := strconv.Atoi(bits[2])
-	b3, _ := strconv.Atoi(bits[3])
-
-	var sum int64
-
-	sum += int64(b0) << 24
-	sum += int64(b1) << 16
-	sum += int64(b2) << 8
-	sum += int64(b3)
-
-	return sum
+	ip4 := ipnr.To4()
+	if ip4 == nil {
+		return 0
+	}
+	return (int64(ip4[0]) << 24) | (int64(ip4[1]) << 16) | (int64(ip4[2]) << 8) | int64(ip4[3])
 }
 
 // ToIP6 converts an IP to IP6
