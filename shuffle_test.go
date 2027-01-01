@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func parseNets(t *testing.T, cidrs ...string) []*net.IPNet {
@@ -98,4 +100,37 @@ func TestShuffleWithoutPortsEndsCleanly(t *testing.T) {
 	for range ShuffleCidrsWithPortsAndSeed(parseNets(t, "10.0.0.0/30"), nil, 1) {
 		t.Fatal("expected no items without ports")
 	}
+}
+
+func TestPickSubnetIPAndShuffleMaskUnmaskedHostBits(t *testing.T) {
+	v4 := &net.IPNet{IP: net.ParseIP("10.0.0.5"), Mask: net.CIDRMask(24, 32)}
+	require.Equal(t, "10.0.0.0", PickSubnetIP(v4, 0))
+	require.Equal(t, "10.0.0.255", PickSubnetIP(v4, 255))
+
+	seenV4 := make(map[string]struct{}, 256)
+	for item := range ShuffleCidrsWithSeed([]*net.IPNet{v4}, 7) {
+		ip := net.ParseIP(item.IP)
+		require.Truef(t, v4.Contains(ip), "IP %s is outside %s", item.IP, v4)
+		seenV4[item.IP] = struct{}{}
+	}
+	require.Len(t, seenV4, 256)
+
+	v4Mapped := &net.IPNet{IP: net.ParseIP("::ffff:10.0.0.5"), Mask: net.CIDRMask(120, 128)}
+	require.Equal(t, "10.0.0.0", PickSubnetIP(v4Mapped, 0))
+	require.Equal(t, "10.0.0.255", PickSubnetIP(v4Mapped, 255))
+
+	v6 := &net.IPNet{IP: net.ParseIP("2001:db8::5"), Mask: net.CIDRMask(126, 128)}
+	require.Equal(t, "2001:db8::4", PickSubnetIP(v6, 0))
+	require.Equal(t, "2001:db8::7", PickSubnetIP(v6, 3))
+
+	seenV6 := make(map[string]struct{}, 4)
+	for item := range ShuffleCidrsWithSeed([]*net.IPNet{v6}, 7) {
+		ip := net.ParseIP(item.IP)
+		require.Truef(t, v6.Contains(ip), "IP %s is outside %s", item.IP, v6)
+		seenV6[item.IP] = struct{}{}
+	}
+	require.Len(t, seenV6, 4)
+
+	require.Equal(t, "", PickSubnetIP(nil, 0))
+	require.Equal(t, "", PickSubnetIP(&net.IPNet{IP: net.IPv4(10, 0, 0, 1), Mask: net.IPMask{255, 0, 255, 0}}, 0))
 }
