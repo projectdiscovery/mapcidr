@@ -1088,8 +1088,14 @@ func process(wg *sync.WaitGroup, chancidr, outputchan chan string) {
 			}
 			allCidrs = append(allCidrs, cidrs...)
 		} else {
-			if splitsOutput() && len(matchNetworks) > 0 {
-				cidrs = dropContainedNetworks(keepMatchedNetworks(cidrs, matchNetworks, mappedMatches))
+			if splitsOutput() {
+				cidrs, err = removeFilterIPs(cidrs)
+				if err != nil {
+					fatalf("%s\n", err)
+				}
+				if len(matchNetworks) > 0 {
+					cidrs = dropContainedNetworks(keepMatchedNetworks(cidrs, matchNetworks, mappedMatches))
+				}
 			}
 			for _, cidr := range cidrs {
 				commonFunc(cidr.String(), outputchan)
