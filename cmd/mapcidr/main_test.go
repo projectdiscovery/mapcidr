@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	asnmap "github.com/projectdiscovery/asnmap/libs"
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/ipranger"
+	"github.com/projectdiscovery/mapcidr/asn"
 
 	"github.com/stretchr/testify/require"
 )
@@ -1318,6 +1322,30 @@ func TestProcessFilterIPWithIPRangesSplitOutput(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"10.0.0.0-10.0.0.0", "10.0.0.2-10.0.0.2", "10.0.0.3-10.0.0.3", "10.0.0.6-10.0.0.6", "10.0.0.7-10.0.0.7",
 	}, got)
+}
+
+// -r, -sbc and -sbh drop the -fi addresses of an ASN too.
+//
+//nolint:paralleltest // process reads the package-level options.
+func TestProcessFilterIPWithASNSplitOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `[{"first_ip":"10.0.0.0","last_ip":"10.0.0.7","asn":64496}]`)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("SERVER_URL", server.URL)
+	client, err := asnmap.NewClient()
+	require.NoError(t, err)
+	oldClient, oldKey := asn.DefaultClient, asnmap.PDCPApiKey
+	t.Cleanup(func() { asn.DefaultClient, asnmap.PDCPApiKey = oldClient, oldKey })
+	asn.DefaultClient, asnmap.PDCPApiKey = client, "test"
+
+	input, filter := []string{"AS64496"}, []string{"10.0.0.0/30"}
+	got := runProcessSkipFlags(t, Options{FileCidr: input, FilterIP: filter, Range: true})
+	require.Equal(t, []string{"10.0.0.4-10.0.0.7"}, got)
+	got = runProcessSkipFlags(t, Options{FileCidr: input, FilterIP: filter, HostCount: 2})
+	require.Equal(t, []string{"10.0.0.4/31", "10.0.0.6/31"}, got)
+	got = runProcessSkipFlags(t, Options{FileCidr: input, FilterIP: filter, Slices: 2})
+	require.Equal(t, []string{"10.0.0.4/31", "10.0.0.6/31"}, got)
 }
 
 // The filters are compared with each host of a pattern, not with each other.
