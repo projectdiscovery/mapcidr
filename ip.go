@@ -948,9 +948,9 @@ func IsIPv4(ip net.IP) bool {
 	return ip.To4() != nil
 }
 
-// IsIPv4 returns true if the given IP is an IPv6
+// IsIPv6 returns true if the given IP is an IPv6
 func IsIPv6(ip net.IP) bool {
-	return ip.To16() != nil
+	return ip.To16() != nil && ip.To4() == nil
 }
 
 // Inet_ntoa convert uint to net.IP

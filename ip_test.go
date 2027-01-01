@@ -733,3 +733,29 @@ func TestToIP4(t *testing.T) {
 		require.Equal(t, tt.want, got, tt.in)
 	}
 }
+
+func TestIsIPv6(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		ip   net.IP
+		want bool
+	}{
+		{name: "ipv4 parsed", ip: net.ParseIP("1.2.3.4"), want: false},
+		{name: "ipv4 4-byte", ip: net.IP{1, 2, 3, 4}, want: false},
+		{name: "ipv4-mapped dotted", ip: net.ParseIP("::ffff:1.2.3.4"), want: false},
+		{name: "ipv4-mapped hex", ip: net.ParseIP("::ffff:0102:0304"), want: false},
+		{name: "native ipv6", ip: net.ParseIP("2001:db8::1"), want: true},
+		{name: "loopback ipv6", ip: net.ParseIP("::1"), want: true},
+		{name: "unspecified ipv6", ip: net.ParseIP("::"), want: true},
+		{name: "nil", ip: nil, want: false},
+		{name: "empty", ip: net.IP{}, want: false},
+		{name: "invalid length 3", ip: net.IP{1, 2, 3}, want: false},
+		{name: "invalid length 5", ip: net.IP{1, 2, 3, 4, 5}, want: false},
+		{name: "invalid length 15", ip: make(net.IP, 15), want: false},
+		{name: "invalid length 17", ip: make(net.IP, 17), want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, IsIPv6(tt.ip))
+		})
+	}
+}
