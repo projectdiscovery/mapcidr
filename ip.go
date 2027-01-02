@@ -144,8 +144,9 @@ func normalizeIPv4Net(n *net.IPNet) *net.IPNet {
 // RemoveCIDRs removes the specified CIDRs from another set of CIDRs. If a CIDR
 // to remove is not contained within the CIDR, the CIDR to remove is ignored. A
 // slice of CIDRs is returned which contains the set of CIDRs provided minus
-// the set of CIDRs which  were removed. Both input slices may be modified by
-// calling this function.
+// the set of CIDRs which were removed. What is left of each provided CIDR is
+// returned in address order. Both input slices may be modified by calling this
+// function.
 func RemoveCIDRs(allowCIDRs, removeCIDRs []*net.IPNet) ([]*net.IPNet, error) {
 	for i, n := range allowCIDRs {
 		allowCIDRs[i] = normalizeIPv4Net(n)
@@ -157,146 +158,61 @@ func RemoveCIDRs(allowCIDRs, removeCIDRs []*net.IPNet) ([]*net.IPNet, error) {
 	// subnet first.
 	sort.Sort(NetsByMask(removeCIDRs))
 
-PreLoop:
-	// Remove CIDRs which are contained within CIDRs that we want to remove;
-	// such CIDRs are redundant.
-	for j, removeCIDR := range removeCIDRs {
-		for i, removeCIDR2 := range removeCIDRs {
-			if i == j {
-				continue
-			}
-			ones1, _ := removeCIDR.Mask.Size()
-			ones2, _ := removeCIDR2.Mask.Size()
-			if ones1 <= ones2 && removeCIDR.Contains(removeCIDR2.IP) {
-				removeCIDRs = append(removeCIDRs[:i], removeCIDRs[i+1:]...)
-				// Re-trigger loop since we have modified the slice we are iterating over.
-				goto PreLoop
-			}
-		}
-	}
-
-	for _, remove := range removeCIDRs {
-	Loop:
-		for i, allowCIDR := range allowCIDRs {
+	remaining := make([]*net.IPNet, 0, len(allowCIDRs))
+	for _, allowCIDR := range allowCIDRs {
+		allowIsIPv4 := allowCIDR.IP.To4() != nil
+		mixed := false
+		var overlapping []*net.IPNet
+		for _, remove := range removeCIDRs {
 			// Don't allow comparison of different address spaces.
-			if allowCIDR.IP.To4() != nil && remove.IP.To4() == nil ||
-				allowCIDR.IP.To4() == nil && remove.IP.To4() != nil {
-				return nil, fmt.Errorf("cannot mix IP addresses of different IP protocol versions")
+			if (remove.IP.To4() != nil) != allowIsIPv4 {
+				mixed = true
+				break
 			}
-
-			allowRange := ipNetToRange(*allowCIDR)
-			if remove.Contains(*allowRange.First) && remove.Contains(*allowRange.Last) {
-				// If a CIDR that we want to remove contains a CIDR in the list
-				// that is allowed, then we can just remove the CIDR to allow.
-				allowCIDRs = append(allowCIDRs[:i], allowCIDRs[i+1:]...)
-				goto Loop
-			} else if allowCIDR.Contains(remove.IP.Mask(remove.Mask)) {
-				// Only remove CIDR if it is contained in the subnet we are allowing.
-				nets, err := removeCIDR(allowCIDR, remove)
-				if err != nil {
-					return nil, err
-				}
-
-				// Remove CIDR that we have just processed and append new CIDRs
-				// that we computed from removing the CIDR to remove.
-				allowCIDRs = append(allowCIDRs[:i], allowCIDRs[i+1:]...)
-				allowCIDRs = append(allowCIDRs, nets...)
-				goto Loop
+			if remove.Contains(allowCIDR.IP) || allowCIDR.Contains(remove.IP) {
+				overlapping = append(overlapping, remove)
 			}
+		}
+		before := len(remaining)
+		remaining = appendWithoutCIDRs(remaining, allowCIDR, overlapping)
+		// A CIDR that is already removed completely is not compared any more.
+		if mixed && len(remaining) > before {
+			return nil, fmt.Errorf("cannot mix IP addresses of different IP protocol versions")
 		}
 	}
 
-	return allowCIDRs, nil
+	return remaining, nil
 }
 
-func removeCIDR(allowCIDR, removeCIDR *net.IPNet) ([]*net.IPNet, error) {
-	allowCIDR = normalizeIPv4Net(allowCIDR)
-	removeCIDR = normalizeIPv4Net(removeCIDR)
-
-	var allowIsIpv4, removeIsIpv4 bool
-	var allowBitLen int
-
-	if allowCIDR.IP.To4() != nil {
-		allowIsIpv4 = true
-		allowBitLen = ipv4BitLen
-	} else {
-		allowBitLen = ipv6BitLen
+// appendWithoutCIDRs appends the parts of allowCIDR which no CIDR of
+// removeCIDRs covers to dst. Every CIDR of removeCIDRs has to overlap allowCIDR,
+// and the largest one has to come first. allowCIDR is cut in half until a part
+// is either free of CIDRs to remove or covered by one, so each CIDR to remove is
+// looked at once per prefix length at most.
+func appendWithoutCIDRs(dst []*net.IPNet, allowCIDR *net.IPNet, removeCIDRs []*net.IPNet) []*net.IPNet {
+	if len(removeCIDRs) == 0 {
+		return append(dst, allowCIDR)
+	}
+	allowSize, bitLen := allowCIDR.Mask.Size()
+	if removeSize, _ := removeCIDRs[0].Mask.Size(); removeSize <= allowSize {
+		return dst
 	}
 
-	if removeCIDR.IP.To4() != nil {
-		removeIsIpv4 = true
-	}
+	mask := net.CIDRMask(allowSize+1, bitLen)
+	low := &net.IPNet{IP: allowCIDR.IP.Mask(allowCIDR.Mask), Mask: mask}
+	high := &net.IPNet{IP: bytes.Clone(low.IP), Mask: mask}
+	high.IP[allowSize/8] |= 0x80 >> (allowSize % 8)
 
-	if removeIsIpv4 != allowIsIpv4 {
-		return nil, fmt.Errorf("cannot mix IP addresses of different IP protocol versions")
-	}
-
-	// Get size of each CIDR mask.
-	allowSize, _ := allowCIDR.Mask.Size()
-	removeSize, _ := removeCIDR.Mask.Size()
-
-	if allowSize > removeSize {
-		return nil, fmt.Errorf("allow CIDR prefix must be a superset of " +
-			"remove CIDR prefix")
-	}
-
-	allowFirstIPMasked := allowCIDR.IP.Mask(allowCIDR.Mask)
-	removeFirstIPMasked := removeCIDR.IP.Mask(removeCIDR.Mask)
-
-	// Convert to IPv4 in IPv6 addresses if needed.
-	if allowIsIpv4 {
-		allowFirstIPMasked = append(v4Mappedv6Prefix, allowFirstIPMasked...)
-	}
-
-	if removeIsIpv4 {
-		removeFirstIPMasked = append(v4Mappedv6Prefix, removeFirstIPMasked...)
-	}
-
-	allowFirstIP := &allowFirstIPMasked
-	removeFirstIP := &removeFirstIPMasked
-
-	// Create CIDR prefixes with mask size of Y+1, Y+2 ... X where Y is the mask
-	// length of the CIDR prefix B from which we are excluding a CIDR prefix A
-	// with mask length X.
-	allows := make([]*net.IPNet, 0, removeSize-allowSize)
-	for i := (allowBitLen - allowSize - 1); i >= (allowBitLen - removeSize); i-- {
-		// The mask for each CIDR prefix is simply the ith bit flipped, and then
-		// zero'ing out all subsequent bits (the host identifier part of the
-		// prefix).
-		newMaskSize := allowBitLen - i
-		newIP := (*net.IP)(flipNthBit((*[]byte)(removeFirstIP), uint(i)))
-		for k := range *allowFirstIP {
-			(*newIP)[k] = (*allowFirstIP)[k] | (*newIP)[k]
+	var removeLow, removeHigh []*net.IPNet
+	for _, remove := range removeCIDRs {
+		if high.Contains(remove.IP) {
+			removeHigh = append(removeHigh, remove)
+		} else {
+			removeLow = append(removeLow, remove)
 		}
-
-		newMask := net.CIDRMask(newMaskSize, allowBitLen)
-		newIPMasked := newIP.Mask(newMask)
-
-		newIPNet := net.IPNet{IP: newIPMasked, Mask: newMask}
-		allows = append(allows, &newIPNet)
 	}
-
-	return allows, nil
-}
-
-func getByteIndexOfBit(bit uint) uint {
-	return net.IPv6len - (bit / 8) - 1
-}
-
-// func getNthBit(ip *net.IP, bitNum uint) uint8 {
-// 	byteNum := getByteIndexOfBit(bitNum)
-// 	bits := (*ip)[byteNum]
-// 	b := uint8(bits)
-// 	return b >> (bitNum % 8) & 1
-// }
-
-func flipNthBit(ip *[]byte, bitNum uint) *[]byte {
-	ipCopy := make([]byte, len(*ip))
-	copy(ipCopy, *ip)
-	byteNum := getByteIndexOfBit(bitNum)
-	ipCopy[byteNum] ^= 1 << (bitNum % 8)
-
-	return &ipCopy
+	dst = appendWithoutCIDRs(dst, low, removeLow)
+	return appendWithoutCIDRs(dst, high, removeHigh)
 }
 
 func ipNetToRange(ipNet net.IPNet) netWithRange {
